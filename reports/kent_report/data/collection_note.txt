@@ -1,0 +1,3 @@
+Figures prepared from saved counts, p-values and frozen geometries.
+No API calls, LISA reruns or changes to original analysis files.
+Collected: 2026-11-16 08:44:32 UTC

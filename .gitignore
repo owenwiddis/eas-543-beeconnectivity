@@ -1,8 +1,6 @@
 # Data: download locally, never commit
-data/raw/*
-data/processed/*
-!data/raw/.gitkeep
-!data/processed/.gitkeep
+data/pilot_inputs/
+data/pilot_inputs_aug2016_2026/
 *.tif
 *.tiff
 *.gpkg
@@ -12,6 +10,10 @@ data/processed/*
 *.prj
 *.cpg
 *.zip
+
+# Rendered report (rebuild with Build_Kent_Report.R)
+reports/**/*.html
+reports/**/*_files/
 
 # R
 .Rhistory
