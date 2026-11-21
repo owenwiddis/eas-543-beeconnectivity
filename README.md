@@ -1,56 +1,76 @@
-# Bee Observations and Habitat Connectivity in Michigan's Lower Peninsula
+# Kent County Bee Reporting Patterns
 
 EAS 543: Environmental Spatial Analysis (Fall 2026), University of Michigan
 Team: Claire Ye, Minhai Li, Owen Widdis
 
-We test whether regions of similar habitat connectivity and fragmentation differ in
-bee observation rates. Species: *Apis mellifera*, *Bombus impatiens*, *Xylocopa virginica*.
-Pilot: Kent County, August 2025. Scale-up: all 68 Lower Peninsula counties, March–November 2025.
+Where do relatively high and low counts of reported observations of three bee species
+(*Apis mellifera*, *Bombus impatiens*, *Xylocopa virginica*) occur in Kent County, Michigan,
+and how do August patterns compare across 2023, 2024 and 2025, and against August 2016–2026?
 
-![Workflow](docs/bee_methods_flowchart.png)
+Methods: 6 km hexagons, fixed study areas (County 95, Urban 58, Interior 30), and Local Moran's I
+with 999 permutations and Benjamini–Hochberg-adjusted p-values. Counts are iNaturalist reports,
+not bee abundance; a zero means no report, not absence.
 
-## Repository structure
+## Repository layout
 
 ```
-python/inat_bees_to_df.py      Pull iNaturalist observations into data/raw/
-R/00_setup.R                   Install and load packages
-R/01_prepare_data.R            Clean observations, pilot county, 3 x 5 km grid, counts per cell
-R/02_habitat_layers.R          Clip NLCD, habitat raster, road barriers, habitat patches
-R/03_connectivity_metrics.R    % habitat, cohesion, mesh size, distance, IIC, PC per cell
-R/04_regionalization.R         PCA, spatially constrained regionalization, compare bee rates
-data/raw/                      Downloaded data (not committed, see below)
-data/processed/                Intermediate outputs (not committed)
-outputs/figures/               Maps and charts
-docs/                          Flowchart, notes, definitions
+python/
+  download_kent_bees_2023_2024.py   Download and clip August 2023–2025 records; --zip-only packages team inputs
+R/pilots/
+  Kent_BeeCount_Grid_LISA.R          Step 1: August 2025 single-year baseline (95 cells; 4/6/8 km checks)
+  Kent_BeeCount_LISA_2023_2025.R     Step 2: annual LISA 2023–2025, full county + Urban 58
+  Kent_Urban58_Pooled_LISA.R         Step 3: pooled August 2023–2025 LISA in Urban 58
+  (TODO) Interior 30 mask and August 2016–2026 download + pooled LISA scripts
+reports/kent_report/
+  Kent_Report.Rmd                    The report
+  Build_Kent_Report.R                Collects saved outputs into assets/ and data/, then knits
+  report.css                         Report styling
+  assets/  data/                     Figures and summary tables the report reads
+docs/                                Run notes for each analysis step
+outputs/figures/                     Figures and tables written by the R scripts
+data/pilot_inputs/                   Local input data only (ignored by Git, see below)
 ```
 
-Run the scripts in order. Each R script reads what the previous one wrote to `data/processed/`.
+## Data (not on GitHub)
 
-## Data (download into `data/raw/`)
+Input data stays on each person's computer. `data/pilot_inputs/` is ignored by Git because the files
+contain bee observation locations. Get the team input ZIP from the restricted Google Drive folder
+and unzip it so these files sit in `data/pilot_inputs/`:
 
-Large files are excluded by `.gitignore`. Each teammate downloads them locally.
+```
+kent_bees_2023_08.csv
+kent_bees_2024_08.csv
+kent_bees_2025_08.csv
+kent_2024.geojson
+kent_urban_focus_58hex.geojson
+kent_urban_focus_58hex_ids.csv
+```
 
-| Dataset | Source | Save as |
-|---|---|---|
-| iNaturalist bee observations | `python python/inat_bees_to_df.py` | `data/raw/inat_bees_MI_2025.csv` |
-| 2025 Annual NLCD land cover (Collection 1.2) | USGS, https://doi.org/10.5066/P94UXNTS | `data/raw/Annual_NLCD_LndCov_2025_CU_C1V2.tif` |
-| TIGER/Line 2025 counties | https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html | `data/raw/tl_2025_us_county/` |
-| TIGER/Line 2025 roads, Kent County (FIPS 26081) | same as above, Roads | `data/raw/tl_2025_26081_roads/` |
-| County population estimates (CO-EST2025-alldata) | https://www.census.gov/data/datasets/time-series/demo/popest/2020s-counties-total.html | `data/raw/co-est2025-alldata.csv` |
+Step 1 also needs the three species exports (`Apis_mellifera.csv`, `Bombus_impatiens.csv`,
+`Xylocopa_virginica.csv`). You can skip it: its output, `outputs/figures/kent_2025_08/`, is already
+in the repository and is all Step 2 needs.
 
-## Key definitions (draft)
+## How to run
 
-- **Habitat:** NLCD shrub/scrub (52), grassland/herbaceous (71), pasture/hay (81). Revisit per species.
-- **Connectivity:** functional; habitat patches count as connected within a bee foraging
-  distance (1,000 and 3,000 m thresholds).
-- **Projection:** all layers in the NLCD's Albers Equal Area (WGS84 datum), units in meters.
+Open the repository as an RStudio project so the working directory is the repository root, then:
 
-## Setup
+```r
+source("R/pilots/Kent_BeeCount_Grid_LISA.R")       # step 1 (optional, see above)
+source("R/pilots/Kent_BeeCount_LISA_2023_2025.R")  # step 2
+source("R/pilots/Kent_Urban58_Pooled_LISA.R")      # step 3
+```
 
-R 4.3+ and Python 3.10+. Run `Rscript R/00_setup.R` once. Python needs `requests` and `pandas`.
+Build the report from saved results (no downloads or statistical reruns):
 
-## Status
+```r
+source("reports/kent_report/Build_Kent_Report.R")
+```
 
-The R scripts are a starting skeleton and have not been run yet. Lines marked `TODO` need checking
-against package documentation, especially the `lconnect` and `Makurhini` calls.
-# eas-543-beeconnectivity
+This writes `reports/kent_report/Kent_Report.html`. Rendered HTML is not committed.
+
+## Conventions
+
+- Work on your own branch and open a pull request into `main`.
+- Commit code, small summary tables and figures. Never commit observation CSVs, NLCD rasters or shapefiles.
+- `Build_Kent_Report.R` checks the saved results against the numbers in the report. If a rerun changes
+  any number, update the report text and those checks together.
