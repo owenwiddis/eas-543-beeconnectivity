@@ -1,8 +1,11 @@
 ---
 title: "Kent County Bee Reporting Patterns"
-subtitle: "EAS543 · Preliminary analysis"
 author: "Claire Ye, Minhai Li, Owen Widdis"
+subtitle: EAS543 · Preliminary analysis
 output:
+  pdf_document:
+    toc: true
+    toc_depth: '2'
   html_document:
     self_contained: true
     toc: true
@@ -13,16 +16,25 @@ output:
     css: report.css
     fig_caption: true
     mathjax: null
-    pandoc_args: ["--mathml"]
+    pandoc_args: "--mathml"
 ---
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, error = FALSE)
 options(knitr.kable.NA = "—")
-required <- c("assets/urban58_original_pooled.png", "assets/temporal_lisa.png",
-              "assets/study_area.png", "assets/filter_comparison.png", "assets/original_county_2025.png",
-              "data/local_original_annual.csv", "data/local_annual_counts.csv",
-              "data/local_pooled_comparison.csv", "data/local_significant_cells.csv")
+
+# Two separate data folders, both located from the repository root with here():
+#   data_dir   = analysis inputs (repo root: data/pilot_inputs/, not on GitHub)
+#   report_dir = this report's own figures (assets/) and summary tables (data/)
+library(here)
+data_dir   <- here("data", "pilot_inputs")
+report_dir <- here("reports", "kent_report")
+
+required <- file.path(report_dir, c(
+  "assets/urban58_original_pooled.png", "assets/temporal_lisa.png",
+  "assets/study_area.png", "assets/filter_comparison.png", "assets/original_county_2025.png",
+  "data/local_original_annual.csv", "data/local_annual_counts.csv",
+  "data/local_pooled_comparison.csv", "data/local_significant_cells.csv"))
 missing <- required[!file.exists(required)]
 if (length(missing)) stop("Run Build_Kent_Report.R from the original project first. Missing: ",
                           paste(missing, collapse = ", "))
@@ -45,8 +57,7 @@ We used research-grade iNaturalist observations of three selected bee species (*
 
 ```{r eda-annual-summary, results='asis'} 
 
-annual_original <- read.csv(
-  "data/local_original_annual.csv",
+annual_original <- read.csv(file.path(report_dir, "data", "local_original_annual.csv"),
   check.names = FALSE
 )
 
@@ -74,130 +85,42 @@ The county-wide totals show an increase in reported observations across the thre
 
 ### Spatial distribution of observations
 
-```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE)
+```{r eda-load-data, include=FALSE}
+# data_dir is defined in the setup chunk (repo root: data/pilot_inputs/)
+if (!dir.exists(data_dir)) {
+  stop("Missing ", data_dir, ". Unzip the team data ZIP into data/pilot_inputs/.")
+}
 
-# Main project folder
-project_dir <- "D:/UMICH/EAS543/final/eas-543-beeconnectivity"
+read_bees <- function(year) {
+  d <- read.csv(file.path(data_dir, sprintf("kent_bees_%d_08.csv", year)))
+  d$year <- year
+  d
+}
 
-# Raw data folder in the main project
-raw_data_dir <- file.path(
-  project_dir,
-  "data",
-  "raw",
-  "inat_cache"
-)
-
-stopifnot(dir.exists(raw_data_dir))
-
-bees_2023 <- read.csv(
-  file.path(raw_data_dir, "bees_2023_08.csv")
-)
-
-bees_2024 <- read.csv(
-  file.path(raw_data_dir, "bees_2024_08.csv")
-)
-
-bees_2025 <- read.csv(
-  file.path(raw_data_dir, "bees_2025_08.csv")
-)
-
-
+bees_all <- rbind(read_bees(2023), read_bees(2024), read_bees(2025))
 ```
 
 
-```{r}
+```{r eda-point-map, fig.width=10, fig.height=4.5, fig.cap="Figure X. Locations of August bee records in Kent County, 2023–2025. Each point is one iNaturalist report, not an individual bee."}
 library(sf)
-library(dplyr)
 library(ggplot2)
-library(purrr)
-library(viridis)
 
-bees_all <- bind_rows(
-  bees_2023 %>% mutate(year = 2023),
-  bees_2024 %>% mutate(year = 2024),
-  bees_2025 %>% mutate(year = 2025)
-)
+bees_all <- bees_all[!duplicated(bees_all$uuid), ]
+bees_all <- bees_all[is.finite(bees_all$longitude) & is.finite(bees_all$latitude), ]
+bees_sf <- st_transform(st_as_sf(bees_all, coords = c("longitude", "latitude"), crs = 4326), 5070)
 
-dim(bees_all)
-head(bees_all)
-table(bees_all$year)
-
-bees_all <- bees_all %>%
-  mutate(
-    lat = as.numeric(lat),
-    lon = as.numeric(lon)
-  ) %>%
-  filter(
-    !is.na(lat),
-    !is.na(lon),
-    between(lat, -90, 90),
-    between(lon, -180, 180)
-  )
-
-table(bees_all$year)
-
-bees_sf <- st_as_sf(
-  bees_all,
-  coords = c("lon", "lat"),
-  crs = 4326,
-  remove = FALSE
-)
-
-bees_sf <- st_transform(bees_sf, 5070)
-
-kent <- st_read(
-  file.path(dirname(raw_data_dir), "kent_2024.geojson"),
-  quiet = TRUE
-)
-
+kent <- st_read(file.path(data_dir, "kent_2024.geojson"), quiet = TRUE)
+if ("GEOID" %in% names(kent)) kent <- kent[as.character(kent$GEOID) == "26081", ]
 kent <- st_transform(kent, 5070)
-
-st_crs(kent)
-st_geometry_type(kent)
-
 bees_sf <- st_filter(bees_sf, kent)
 
-table(bees_sf$year)
-
 ggplot() +
-  geom_sf(
-    data = kent,
-    fill = "grey95",
-    color = "grey40",
-    linewidth = 0.4
-  ) +
-  geom_sf(
-    data = bees_sf,
-    color = "darkorange",
-    size = 0.8,
-    alpha = 0.6
-  ) +
+  geom_sf(data = kent, fill = "grey95", colour = "grey40", linewidth = 0.4) +
+  geom_sf(data = bees_sf, colour = "darkorange", size = 0.9, alpha = 0.6) +
   facet_wrap(~year) +
-  labs(
-    title = "Spatial Distribution of Bee Observations",
-    subtitle = "Kent County, Michigan | August 2023–2025",
-    caption = "Source: iNaturalist observations",
-    x = "Easting",
-    y = "Northing"
-  ) +
-  theme_minimal()
-
-
+  theme_void(base_size = 12) +
+  theme(strip.text = element_text(face = "bold", size = 12))
 ```
-
-
-
-
-
-
-```{r} 
-
-
-
-
-```
-
 
 ## Preliminary Results
 
@@ -235,17 +158,8 @@ Include a brief description of your findings highlighting assumptions employed t
 Kent County had 95, 116, and 208 August bee records in 2023, 2024, and 2025. Urban 58 kept nearly all of them (94, 115, and 203, or 98–99%), even though 33, 38, and 27 of its 58 cells had no records in those years. These totals reflect variation in reporting, not a tested trend in bee populations.
 
 
-```{r}
-gm <- spdep::moran.mc(x, w, nsim = 999, zero.policy = TRUE,
-                      alternative = "greater")
-gm$statistic   # Moran's I
-gm$p.value     # permutation p-value
-
-```
-
-
 ```{r original-annual, results='asis'}
-annual_original <- read.csv("data/local_original_annual.csv", check.names = FALSE)
+annual_original <- read.csv(file.path(report_dir, "data", "local_original_annual.csv"), check.names = FALSE)
 knitr::kable(annual_original, format = "html", row.names = FALSE,
   col.names = c("Year", "County reports", "Urban 58 reports", "Urban 58 zero cells",
                 "County BH HH", "Urban58 BH HH"),
@@ -257,7 +171,7 @@ knitr::kable(annual_original, format = "html", row.names = FALSE,
 The fresh 30-cell comparison contained **353 reports** in August 2023–2025 and **619 reports** in August 2016–2026. Zero-record cells declined from four to none. The longer window identified three BH-significant cells: one High–High and two Low–Low. The shorter window identified none after adjustment. Within this fresh snapshot, Interior30 contained 75, 103, and 175 reports in 2023, 2024, and 2025, respectively (Table B2); these are descriptive reporting differences.
 
 ```{r window-comparison, results='asis'}
-pooled <- read.csv("data/local_pooled_comparison.csv", check.names = FALSE)
+pooled <- read.csv(file.path(report_dir, "data", "local_pooled_comparison.csv"), check.names = FALSE)
 pooled <- pooled[match(c("Aug_2023_2025_fresh", "Aug_2016_2026_fresh"), pooled$window), ]
 window_table <- data.frame(
   Window = c("2023–2025", "2016–2026"), Reports = pooled$reports,
@@ -270,7 +184,7 @@ knitr::kable(window_table, format = "html", row.names = FALSE,
 ```
 
 ```{r significant-cells, results='asis'}
-significant <- read.csv("data/local_significant_cells.csv", check.names = FALSE)
+significant <- read.csv(file.path(report_dir, "data", "local_significant_cells.csv"), check.names = FALSE)
 significant <- significant[order(significant$cell_id), ]
 significant$p_perm <- sprintf("%.3f", significant$p_perm)
 significant$p_BH <- sprintf("%.2f", significant$p_BH)
@@ -411,7 +325,7 @@ Table: Table B1. Earlier frozen August 2023–2025 extent comparison.
 | Interior30 | 338 | 4 | 2 / 4 | 0 | 0.1200 |
 
 ```{r fresh-annual, results='asis'}
-annual <- read.csv("data/local_annual_counts.csv", check.names = FALSE)
+annual <- read.csv(file.path(report_dir, "data", "local_annual_counts.csv"), check.names = FALSE)
 annual_table <- annual[, c("year", "county_reports", "Urban58_reports", "Interior30_reports",
                           "Interior30_zero_cells", "Interior30_obscured")]
 annual_table$year <- as.character(annual_table$year)
