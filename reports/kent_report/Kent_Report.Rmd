@@ -26,6 +26,7 @@ required <- c("assets/urban58_original_pooled.png", "assets/temporal_lisa.png",
 missing <- required[!file.exists(required)]
 if (length(missing)) stop("Run Build_Kent_Report.R from the original project first. Missing: ",
                           paste(missing, collapse = ", "))
+
 ```
 
 ## Research Question
@@ -34,6 +35,170 @@ if (length(missing)) stop("Run Build_Kent_Report.R from the original project fir
 Where do relatively high and low counts of reported observations of 3 bee species occur within Kent County, Michigan, and how do reported patterns compare among August 2023, August 2024, and August 2025 using the same spatial units? We extended this exploratory question by comparing the three-August window with August records from 2016–2026 in a fixed 30-cell study area. How do patterns from the shorter time window compare with August records from 2016–2026 in a fixed 30-cell interior area?
 :::
 
+## Exploratory data analysis
+
+::: {.answer}
+We used research-grade iNaturalist observations of three selected bee species (*Apis mellifera*, *Bombus impatiens*, and *Xylocopa virginica*) in Kent County, Michigan. The records were grouped by year and assigned to a 6 km hexagonal grid containing 95 cells. 
+:::
+
+### Annual Observation Table
+
+```{r eda-annual-summary, results='asis'} 
+
+annual_original <- read.csv(
+  "data/local_original_annual.csv",
+  check.names = FALSE
+)
+
+# Retain only year and full-county observation totals
+annual_95 <- annual_original[, 1:2]
+
+names(annual_95) <- c(
+  "Year",
+  "County observations (95 cells)"
+)
+
+knitr::kable(
+  annual_95,
+  format = "html",
+  row.names = FALSE,
+  caption = paste(
+    "Table 1. Annual August bee observation totals across the 95-cell Kent County grid, 2023–2025"
+  )
+)
+```
+
+The county-wide totals show an increase in reported observations across the three August periods, while these differences should not be interpreted as evidence of increasing bee abundance because they are observation from individual observers rather than collected through standardized surveys.
+
+
+
+### Spatial distribution of observations
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+# Main project folder
+project_dir <- "D:/UMICH/EAS543/final/eas-543-beeconnectivity"
+
+# Raw data folder in the main project
+raw_data_dir <- file.path(
+  project_dir,
+  "data",
+  "raw",
+  "inat_cache"
+)
+
+stopifnot(dir.exists(raw_data_dir))
+
+bees_2023 <- read.csv(
+  file.path(raw_data_dir, "bees_2023_08.csv")
+)
+
+bees_2024 <- read.csv(
+  file.path(raw_data_dir, "bees_2024_08.csv")
+)
+
+bees_2025 <- read.csv(
+  file.path(raw_data_dir, "bees_2025_08.csv")
+)
+
+
+```
+
+
+```{r}
+library(sf)
+library(dplyr)
+library(ggplot2)
+library(purrr)
+library(viridis)
+
+bees_all <- bind_rows(
+  bees_2023 %>% mutate(year = 2023),
+  bees_2024 %>% mutate(year = 2024),
+  bees_2025 %>% mutate(year = 2025)
+)
+
+dim(bees_all)
+head(bees_all)
+table(bees_all$year)
+
+bees_all <- bees_all %>%
+  mutate(
+    lat = as.numeric(lat),
+    lon = as.numeric(lon)
+  ) %>%
+  filter(
+    !is.na(lat),
+    !is.na(lon),
+    between(lat, -90, 90),
+    between(lon, -180, 180)
+  )
+
+table(bees_all$year)
+
+bees_sf <- st_as_sf(
+  bees_all,
+  coords = c("lon", "lat"),
+  crs = 4326,
+  remove = FALSE
+)
+
+bees_sf <- st_transform(bees_sf, 5070)
+
+kent <- st_read(
+  file.path(dirname(raw_data_dir), "kent_2024.geojson"),
+  quiet = TRUE
+)
+
+kent <- st_transform(kent, 5070)
+
+st_crs(kent)
+st_geometry_type(kent)
+
+bees_sf <- st_filter(bees_sf, kent)
+
+table(bees_sf$year)
+
+ggplot() +
+  geom_sf(
+    data = kent,
+    fill = "grey95",
+    color = "grey40",
+    linewidth = 0.4
+  ) +
+  geom_sf(
+    data = bees_sf,
+    color = "darkorange",
+    size = 0.8,
+    alpha = 0.6
+  ) +
+  facet_wrap(~year) +
+  labs(
+    title = "Spatial Distribution of Bee Observations",
+    subtitle = "Kent County, Michigan | August 2023–2025",
+    caption = "Source: iNaturalist observations",
+    x = "Easting",
+    y = "Northing"
+  ) +
+  theme_minimal()
+
+
+```
+
+
+
+
+
+
+```{r} 
+
+
+
+
+```
+
+
 ## Preliminary Results
 
 ::: {.question}
@@ -41,9 +206,7 @@ Here, we present the relevant initial analytical tests we conducted. Our finding
 :::
 
 ::: {.answer}
-We combined research-grade iNaturalist records of three bee species within Kent County: *Apis mellifera*, *Bombus impatiens*, and *Xylocopa virginica*. We cleaned the data by removing duplicate UUIDs, clipping records to the 2024 Kent County boundary, and assigning each record to a hexagonal cell. The main analysis compares August 2023, 2024, and 2025; a longer window covers 11 Augusts, 2016–2026. We kept hexagons with zero records, because removing them would leave gaps in the neighbor structure and inflate the mean count used in the LISA. A zero means no record was reported, not that bees were absent. 
-
-We used two downloads of iNaturalist records: the first, used for the annual 2023–2025 analyses, and a second, downloaded on 16 November 2026, used to compare August 2023–2025 with August 2016–2026. Because records are added and re-identified over time, the two downloads give slightly different totals.
+We combined research-grade iNaturalist records of three bee species within Kent County: *Apis mellifera*, *Bombus impatiens*, and *Xylocopa virginica*. We cleaned the data by removing duplicate UUIDs, clipping records to the 2024 Kent County boundary, and assigning each record to a hexagonal cell. The main analysis compares August 2023, 2024, and 2025; a longer window covers 11 Augusts, 2016–2026. We kept hexagons with zero records, because removing them would leave gaps in the neighbor structure and inflate the mean count used in the LISA. A zero means no record was reported, not that bees were absent.
 
 All spatial data were projected to NAD83 / Conus Albers (EPSG:5070), an equal-area projection with units in meters, so that hexagon areas and distances are comparable across the study area. The hexagonal grid contained 95 hexagons with 6km hexagons (measured between opposite sides).
 
@@ -61,27 +224,7 @@ Table: Table 1. Study-area selection from the original 6 km grid.
 | Urban58 | Core plus one ring of neighbors in the original county grid | 58 |
 | Interior30 | Degree equals six within Urban58, followed by the largest candidate component | 30 |
 
-We first tested each map for global spatial autocorrelation with Moran's I (Moran, 1950), using queen-contiguity, row-standardized weights. Significance was assessed with 999 permutations and a one-sided test for positive autocorrelation. A significant global I indicates that similar counts cluster somewhere in the study area, which justifies examining where they cluster with a local test; local clusters in maps without significant global autocorrelation would be treated as weak, exploratory evidence.
-
-We then identified local clusters with Local Moran's I (LISA; Anselin, 1995), using the same weights. Significance was assessed with 999 conditional permutations and a two-sided test, and p-values were adjusted for multiple comparisons within each map using the Benjamini–Hochberg procedure (Benjamini & Hochberg, 1995). BH correction was employed to avoid hexagons appearing significant by chance. A High–High cell has an above-average count surrounded by above-average neighbors; a Low–Low cell is below average with below-average neighbors. NLCD 2025 land cover was used only to define the study area, not as a variable in either test.
-
-
-```{r global-moran, results='asis'}
-gm_file <- "data/local_global_moran.csv"
-if (file.exists(gm_file)) {
-  gm <- read.csv(gm_file, check.names = FALSE)
-  gm$p_value <- sprintf("%.3f", gm$p_value)
-  knitr::kable(gm[, c("area", "window", "snapshot", "n_cells", "reports",
-                      "moran_I", "expected_I", "p_value")],
-    format = "html", row.names = FALSE,
-    col.names = c("Study area", "August window", "Snapshot", "Cells", "Reports",
-                  "Moran's I", "Expected I", "p (999 permutations)"),
-    caption = "Table 2. Global Moran's I for each map analysed with LISA (queen contiguity, row-standardized weights, one-sided test for positive autocorrelation).")
-}
-```
-
-Global Moran's I was positive and significant for every map (p ≤ 0.007), so reported counts were spatially clustered in each year and in the pooled 2023–2025 maps. Clustering was strongest in August 2025 (I = 0.59 county-wide; 0.60 in Urban 58), moderate in 2023 (0.32–0.36), and weak in 2024 (0.04–0.06), when a single cell held 66 of the year's 116 records. Although 2023, 2024 and the pooled maps were globally clustered, none of their individual cells passed the Benjamini–Hochberg adjustment in the LISA. The global test assesses the whole map at once, whereas the LISA tests each of 58–95 cells separately, so after correction no single cell provided strong enough evidence on its own. A p-value of 0.001 is the smallest possible with 999 permutations.
-
+We tested for local clustering of recoreded observations with Local Moran’s I (Anselin, 1995), using queen contiguity and row-standardized weights. Significance was assessed with 999 conditional permutations and a two-sided test, and p-values were adjusted for multiple comparisons within each map using the Benjamini–Hochberg procedure (Benjamini & Hochberg, 1995). A High–High cell has an above-average count surrounded by above-average neighbors; a Low–Low cell is below average with below-average neighbors. NLCD 2025 land cover was used only to define the study area, not as a variable in the LISA.
 :::
 
 ::: {.question}
@@ -91,21 +234,27 @@ Include a brief description of your findings highlighting assumptions employed t
 ::: {.answer}
 Kent County had 95, 116, and 208 August bee records in 2023, 2024, and 2025. Urban 58 kept nearly all of them (94, 115, and 203, or 98–99%), even though 33, 38, and 27 of its 58 cells had no records in those years. These totals reflect variation in reporting, not a tested trend in bee populations.
 
+
+```{r}
+gm <- spdep::moran.mc(x, w, nsim = 999, zero.policy = TRUE,
+                      alternative = "greater")
+gm$statistic   # Moran's I
+gm$p.value     # permutation p-value
+
+```
+
+
 ```{r original-annual, results='asis'}
 annual_original <- read.csv("data/local_original_annual.csv", check.names = FALSE)
 knitr::kable(annual_original, format = "html", row.names = FALSE,
-  col.names = c("Year", "Bee Observations", "Urban 58 Observations", "Urban 58 zero cells",
+  col.names = c("Year", "County reports", "Urban 58 reports", "Urban 58 zero cells",
                 "County BH HH", "Urban58 BH HH"),
-  caption = "Table 3. Annual August results, 2023–2025. County = 95 cells; Urban 58 = 58 cells. HH = High–High cells with BH-adjusted p < 0.05.")
+  caption = "Table 2. Original August 2023–2025 annual results. County = 95 cells; Urban58 = 58 cells. HH = High–High cells with BH-adjusted p < 0.05.")
 ```
 
-![Figure 1. Density of August bee records per km² in each 6 km hexagon, 2023–2025, on a shared colour scale. Density uses each hexagon's area inside Kent County, so partly-outside edge cells are not understated.](assets/density_annual_county.png){width=90%}
+![Figure 1. Original pooled Urban 58 map: 412 bee reports for three different years (2023-2025) during the month of August. Colored outlines identify 10 raw-significant cells (6 High–High, 4 Low–Low); none passed BH adjustment. Green fill represents report counts.](assets/urban58_original_pooled.png){width=90%}
 
-![Figure 2. Density of pooled August 2023–2025 records (412 in Urban 58). The red outline marks the Urban 58 study area.](assets/density_pooled_urban58.png){width=90%}
-
-![Figure 3. Urban 58, pooled August 2023–2025 (first download): 412 bee reports from three different years during the month of August. Green fill shows report counts. Colored outlines mark 10 cells with unadjusted p < 0.05 (6 High–High, 4 Low–Low); none remained significant after Benjamini–Hochberg adjustment (999 permutations).](assets/urban58_original_pooled.png){width=90%}
-
-In the second download, the same 30 Interior 30 cells contained **353 reports** in August 2023–2025 and **619** in August 2016–2026. The number of cells with no reports fell from four to none. After Benjamini–Hochberg adjustment, the longer window had three significant cells (one High–High and two Low–Low), while the shorter window had none. Annual totals in the second download were 75, 103, and 175 reports for 2023, 2024, and 2025 (Table B2); these are differences in reporting, not tested trends.
+The fresh 30-cell comparison contained **353 reports** in August 2023–2025 and **619 reports** in August 2016–2026. Zero-record cells declined from four to none. The longer window identified three BH-significant cells: one High–High and two Low–Low. The shorter window identified none after adjustment. Within this fresh snapshot, Interior30 contained 75, 103, and 175 reports in 2023, 2024, and 2025, respectively (Table B2); these are descriptive reporting differences.
 
 ```{r window-comparison, results='asis'}
 pooled <- read.csv("data/local_pooled_comparison.csv", check.names = FALSE)
@@ -116,8 +265,8 @@ window_table <- data.frame(
   BH = pooled$BH_significant_cells,
   Min_raw = sprintf("%.3f", pooled$min_raw_p), Min_BH = sprintf("%.2f", pooled$min_BH_p))
 knitr::kable(window_table, format = "html", row.names = FALSE,
-col.names = c("August window", "Reports", "Zero-report cells", "Cells, unadjusted p < 0.05", "Cells, BH-adjusted p < 0.05", "Smallest unadjusted p", "Smallest BH-adjusted p"),
-  caption = "Table 4. Temporal comparison within the same 30 six-kilometre hexagons and the same fresh download. Significance counts refer to cells.")
+  col.names = c("August window", "Reports", "Zero cells", "Raw significant", "BH significant", "Minimum raw p", "Minimum BH p"),
+  caption = "Table 2. Temporal comparison within the same 30 six-kilometre hexagons and the same fresh download. Significance counts refer to cells.")
 ```
 
 ```{r significant-cells, results='asis'}
@@ -127,14 +276,8 @@ significant$p_perm <- sprintf("%.3f", significant$p_perm)
 significant$p_BH <- sprintf("%.2f", significant$p_BH)
 knitr::kable(significant, format = "html", row.names = FALSE,
   col.names = c("Cell ID", "Reports", "Raw p", "BH-adjusted p", "LISA category"),
-  caption = "Table 5. Cells passing BH adjustment in the pooled August 2016–2026 analysis.")
+  caption = "Table 3. Cells passing BH adjustment in the pooled August 2016–2026 analysis.")
 ```
-
-Because the LISA tests every cell separately, some cells would reach p < 0.05 by chance alone: with 30 tests, about 1–2 false positives are expected. The Benjamini–Hochberg (BH) correction accounts for this by raising the bar for each cell according to how many cells were tested. In the 2023–2025 window, 7 cells had unadjusted p < 0.05, but none survived correction; the smallest adjusted p was 0.09. In the 2016–2026 window, pooling eleven Augusts added records and strengthened the evidence, so 3 of the 6 unadjusted cells remained significant (adjusted p = 0.04). Only three cells passed, partly because 999 permutations cannot give a p-value below 0.001, and partly because Interior 30 holds just 30 cells, which limits statistical power. Cell 38 is a High–High cell holding 122 of the 619 reports (20%); cells 40 and 46 are Low–Low cells with 3 and 1 reports, below the study-area mean and surrounded by similarly low cells. These are patterns in reporting, not evidence of bee abundance or of hotspots that persist from year to year.
-
-![Figure 3a. Unadjusted LISA (p < 0.05), August 2023–2025, second download.](assets/Aug_2023_2025_fresh_original_raw_map.png){width=49%} ![Figure 3b. Unadjusted LISA (p < 0.05), August 2016–2026.](assets/Aug_2016_2026_fresh_original_raw_map.png){width=49%}
-
-![Figure 3c. The same windows after Benjamini–Hochberg adjustment. Outlined cells remain significant; labels are cell IDs from Table 3. 2023–2025 has none.](assets/temporal_lisa.png){width=100%}
 
 Low–Low means low relative to the analysis mean. The three significant cells are not necessarily three separate regions. These accumulated reporting patterns do not establish bee abundance or annual hotspot persistence.
 :::
