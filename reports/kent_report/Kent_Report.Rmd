@@ -6,6 +6,7 @@ output:
   pdf_document:
     toc: true
     toc_depth: '2'
+    latex_engine: xelatex
   html_document:
     self_contained: true
     toc: true
@@ -22,6 +23,24 @@ output:
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, error = FALSE)
 options(knitr.kable.NA = "—")
+
+# ---- One table style for the whole report (HTML and PDF) ----------------------
+# report_table() prints the caption as a bold line above the table, then the
+# table in the right format for the output: HTML for Knit to HTML, LaTeX for PDF.
+# Use it for every table; hard-coding an HTML-only kable is what broke the PDF.
+if (!requireNamespace("kableExtra", quietly = TRUE)) install.packages("kableExtra")
+report_table <- function(x, caption, col.names = names(x), align = NULL) {
+  fmt <- if (knitr::is_latex_output()) "latex" else "html"
+  tab <- knitr::kable(x, format = fmt, col.names = col.names, align = align,
+                      row.names = FALSE, booktabs = TRUE, linesep = "")
+  tab <- if (fmt == "latex") {
+    kableExtra::kable_styling(tab, latex_options = c("striped", "scale_down", "HOLD_position"), font_size = 9)
+  } else {
+    kableExtra::kable_styling(tab, bootstrap_options = c("striped", "condensed"),
+                              full_width = FALSE, position = "left")
+  }
+  knitr::asis_output(paste0("\n\n**", caption, "**\n\n", tab, "\n\n"))
+}
 
 # Two separate data folders, both located from the repository root with here():
 #   data_dir   = analysis inputs (repo root: data/pilot_inputs/, not on GitHub)
@@ -47,15 +66,22 @@ if (length(missing)) stop("Run Build_Kent_Report.R from the original project fir
 Where do relatively high and low counts of reported observations of 3 bee species occur within Kent County, Michigan, and how do reported patterns compare among August 2023, August 2024, and August 2025 using the same spatial units? We extended this exploratory question by comparing the three-August window with August records from 2016–2026 in a fixed 30-cell study area. How do patterns from the shorter time window compare with August records from 2016–2026 in a fixed 30-cell interior area?
 :::
 
-## Exploratory data analysis
+## Exploratory Data Analysis
 
 ::: {.answer}
-We used research-grade iNaturalist observations of three selected bee species (*Apis mellifera*, *Bombus impatiens*, and *Xylocopa virginica*) in Kent County, Michigan. The records were grouped by year and assigned to a 6 km hexagonal grid containing 95 cells. 
+
+We combined research-grade iNaturalist records of three bee species within Kent County: *Apis mellifera*, *Bombus impatiens*, and *Xylocopa virginica*. We cleaned the data by removing duplicate UUIDs, clipping records to the 2024 Kent County boundary, and assigning each record to a hexagonal cell. The main analysis compares August 2023, 2024, and 2025; a longer window covers 11 Augusts, 2016–2026. We kept hexagons with zero records, because removing them would leave gaps in the neighbor structure and inflate the mean count used in the LISA analysis. A zero means no record was reported, not that bees were absent.
+
+All spatial data were projected to NAD83 / Conus Albers (EPSG:5070), an equal-area projection with units in meters, so that hexagon areas and distances are comparable across the study area. The hexagonal grid contained 95 hexagons with 6km hexagons (measured between opposite sides).
+
 :::
 
-### Annual Observation Table
 
-```{r eda-annual-summary, results='asis'} 
+### Annual Observations
+
+The county-wide totals show an increase in reported observations across the three August periods, while these differences should not be interpreted as evidence of increasing bee abundance because they are observation from individual observers rather than collected through standardized surveys.
+
+```{r eda-annual-summary}
 
 annual_original <- read.csv(file.path(report_dir, "data", "local_original_annual.csv"),
   check.names = FALSE
@@ -64,23 +90,12 @@ annual_original <- read.csv(file.path(report_dir, "data", "local_original_annual
 # Retain only year and full-county observation totals
 annual_95 <- annual_original[, 1:2]
 
-names(annual_95) <- c(
-  "Year",
-  "County observations (95 cells)"
-)
 
-knitr::kable(
-  annual_95,
-  format = "html",
-  row.names = FALSE,
-  caption = paste(
-    "Table 1. Annual August bee observation totals across the 95-cell Kent County grid, 2023–2025"
-  )
-)
+report_table(annual_95,
+  col.names = c("Year", "County observations (95 cells)"),
+  caption = "Table 1. Annual August bee observation totals across the 95-cell Kent County grid, 2023–2025.")
+
 ```
-
-The county-wide totals show an increase in reported observations across the three August periods, while these differences should not be interpreted as evidence of increasing bee abundance because they are observation from individual observers rather than collected through standardized surveys.
-
 
 
 ### Spatial distribution of observations
@@ -101,7 +116,7 @@ bees_all <- rbind(read_bees(2023), read_bees(2024), read_bees(2025))
 ```
 
 
-```{r eda-point-map, fig.width=10, fig.height=4.5, fig.cap="Figure X. Locations of August bee records in Kent County, 2023–2025. Each point is one iNaturalist report, not an individual bee."}
+```{r eda-point-map, fig.width=10, fig.height=4.5, fig.cap="Figure 1. Locations of August bee records in Kent County, 2023–2025. Each point is one iNaturalist report, not an individual bee."}
 library(sf)
 library(ggplot2)
 
@@ -126,28 +141,32 @@ ggplot() +
 
 ::: {.question}
 Here, we present the relevant initial analytical tests we conducted. Our findings are summarized tables, graphs, and maps, and include brief descriptions highlighting assumptions and main results.
+
 :::
 
+### Study Areas
+
 ::: {.answer}
-We combined research-grade iNaturalist records of three bee species within Kent County: *Apis mellifera*, *Bombus impatiens*, and *Xylocopa virginica*. We cleaned the data by removing duplicate UUIDs, clipping records to the 2024 Kent County boundary, and assigning each record to a hexagonal cell. The main analysis compares August 2023, 2024, and 2025; a longer window covers 11 Augusts, 2016–2026. We kept hexagons with zero records, because removing them would leave gaps in the neighbor structure and inflate the mean count used in the LISA. A zero means no record was reported, not that bees were absent.
+We narrowed the 95-hexagon county grid in four steps (Table 2). First, 36 cells that had at least 30% cover of NLCD 2025 developed classes 21–24 (open space and low, medium, and high intensity). Of these, the largest queen-connected group formed a 33-cell developed core. We then added one ring of neighboring cells from the county grid around the core, giving a 58-cell focal area, which we called **Urban 58**. Finally, to check whether results depend on cells at the edge of the study area, we defined **Interior 30**: cells whose six neighbors all fall within Urban 58, keeping the largest connected group of these. Interior 30 is also the fixed area for the longer 2016–2026 August analysis.
 
-All spatial data were projected to NAD83 / Conus Albers (EPSG:5070), an equal-area projection with units in meters, so that hexagon areas and distances are comparable across the study area. The hexagonal grid contained 95 hexagons with 6km hexagons (measured between opposite sides).
+Interior 30 was defined by geometry alone, without reference to report counts or LISA p-values. For each cell in Urban 58, we counted its queen-contiguity neighbors within Urban 58 a single time, without iteratively removing edge cells; cells with at least 6 neighbors became candidates. We kept the largest connected group of candidates, breaking ties by the smallest cell ID, and held this mask fixed across all years. Because selection was geometric, Interior 30 does not match the developed core: some retained cells fall below the 30% developed threshold. In both temporal analyses, the study area formed a single connected component with no isolated cells.
 
-We narrowed the 95-hexagon county grid in four steps (Table 1). First, 36 cells had at least 30% cover of NLCD 2025 developed classes 21–24 (open space and low, medium, and high intensity). Of these, the largest queen-connected group formed a 33-cell developed core. We then added one ring of neighboring cells from the county grid around the core, giving a 58-cell focal area, which we called **Urban 58**. Finally, to check whether results depend on cells at the edge of the study area, we defined **Interior 30**: cells whose six neighbors all fall within Urban 58, keeping the largest connected group of these. Interior 30 is also the fixed area for the longer 2016–2026 August analysis.
+```{r study-area-table}
+study_area <- data.frame(
+  Stage = c("County grid", "Developed candidates", "Developed core", "Urban58", "Interior30"),
+  Rule = c("Complete hexagons intersecting the 2024 Kent boundary",
+           "NLCD 2025 classes 21–24 cover at least 30% of a cell",
+           "Largest queen-connected group of those candidates",
+           "Core plus one ring of neighbors in the original county grid",
+           "All six neighbors within Urban58; largest connected group"),
+  Cells = c(95, 36, 33, 58, 30))
+report_table(study_area, caption = "Table 2. Study-area selection from the original 6 km grid.",
+             col.names = c("Stage", "Selection rule", "Cells"), align = c("l", "l", "r"))
+```
 
-Interior 30 was defined by geometry alone, without reference to report counts or LISA p-values. For each cell in Urban 58, we counted its queen-contiguity neighbors within Urban 58 a single time, without iteratively removing edge cells; cells with at least [X] neighbors became candidates. We kept the largest connected group of candidates, breaking ties by the smallest cell ID, and held this mask fixed across all years. Because selection was geometric, Interior 30 does not match the developed core: some retained cells fall below the 30% developed threshold. In both temporal analyses, the study area formed a single connected component with no isolated cells.
+### Analytical Methods
 
-Table: Table 1. Study-area selection from the original 6 km grid.
-
-| Stage | Selection rule | Cells |
-|:--|:--|--:|
-| County grid | Complete hexagons intersecting the 2024 Kent boundary | 95 |
-| Developed candidates | NLCD 2025 classes 21–24 cover at least 30% of a cell | 36 |
-| Developed core | Largest Queen-connected component of those candidates | 33 |
-| Urban58 | Core plus one ring of neighbors in the original county grid | 58 |
-| Interior30 | Degree equals six within Urban58, followed by the largest candidate component | 30 |
-
-We tested for local clustering of recoreded observations with Local Moran’s I (Anselin, 1995), using queen contiguity and row-standardized weights. Significance was assessed with 999 conditional permutations and a two-sided test, and p-values were adjusted for multiple comparisons within each map using the Benjamini–Hochberg procedure (Benjamini & Hochberg, 1995). A High–High cell has an above-average count surrounded by above-average neighbors; a Low–Low cell is below average with below-average neighbors. NLCD 2025 land cover was used only to define the study area, not as a variable in the LISA.
+We tested for local clustering of recorded observations with Local Moran’s I (Anselin, 1995), using queen contiguity and row-standardized weights. Significance was assessed with 999 conditional permutations and a two-sided test, and p-values were adjusted for multiple comparisons within each map using the Benjamini–Hochberg procedure (Benjamini & Hochberg, 1995). A High–High cell has an above-average count surrounded by above-average neighbors; a Low–Low cell is below average with below-average neighbors. NLCD 2025 land cover was used only to define the study area, not as a variable in the LISA.
 :::
 
 ::: {.question}
@@ -155,22 +174,22 @@ Include a brief description of your findings highlighting assumptions employed t
 :::
 
 ::: {.answer}
-Kent County had 95, 116, and 208 August bee records in 2023, 2024, and 2025. Urban 58 kept nearly all of them (94, 115, and 203, or 98–99%), even though 33, 38, and 27 of its 58 cells had no records in those years. These totals reflect variation in reporting, not a tested trend in bee populations.
+As reported in Table 1, Kent County had 95, 116, and 208 August bee records in 2023, 2024, and 2025. Urban 58 kept nearly all of them (94, 115, and 203, or 98–99%), even though 33, 38, and 27 of its 58 cells had no records in those years. These totals reflect variation in reporting, not a tested trend in bee populations.
 
 
-```{r original-annual, results='asis'}
+```{r original-annual}
 annual_original <- read.csv(file.path(report_dir, "data", "local_original_annual.csv"), check.names = FALSE)
-knitr::kable(annual_original, format = "html", row.names = FALSE,
+report_table(annual_original,
   col.names = c("Year", "County reports", "Urban 58 reports", "Urban 58 zero cells",
                 "County BH HH", "Urban58 BH HH"),
-  caption = "Table 2. Original August 2023–2025 annual results. County = 95 cells; Urban58 = 58 cells. HH = High–High cells with BH-adjusted p < 0.05.")
+  caption = "Table 3. Original August 2023–2025 annual results. County = 95 cells; Urban58 = 58 cells. HH = High–High cells with BH-adjusted p < 0.05.")
 ```
 
-![Figure 1. Original pooled Urban 58 map: 412 bee reports for three different years (2023-2025) during the month of August. Colored outlines identify 10 raw-significant cells (6 High–High, 4 Low–Low); none passed BH adjustment. Green fill represents report counts.](assets/urban58_original_pooled.png){width=90%}
+![Original pooled Urban 58 map: 412 bee reports for three different years (2023-2025) during the month of August. Colored outlines identify 10 raw-significant cells (6 High–High, 4 Low–Low); none passed BH adjustment. Green fill represents report counts.](assets/urban58_original_pooled.png){width=90%}
 
-The fresh 30-cell comparison contained **353 reports** in August 2023–2025 and **619 reports** in August 2016–2026. Zero-record cells declined from four to none. The longer window identified three BH-significant cells: one High–High and two Low–Low. The shorter window identified none after adjustment. Within this fresh snapshot, Interior30 contained 75, 103, and 175 reports in 2023, 2024, and 2025, respectively (Table B2); these are descriptive reporting differences.
+The 30-cell comparison contained **353 reports** in August 2023–2025 and **619 reports** in August 2016–2026. Zero-record cells declined from four to none. The longer window identified three BH-significant cells: one High–High and two Low–Low. The shorter window identified none after adjustment. Within this fresh snapshot, Interior30 contained 75, 103, and 175 reports in 2023, 2024, and 2025, respectively (Table B2); these are descriptive reporting differences.
 
-```{r window-comparison, results='asis'}
+```{r window-comparison}
 pooled <- read.csv(file.path(report_dir, "data", "local_pooled_comparison.csv"), check.names = FALSE)
 pooled <- pooled[match(c("Aug_2023_2025_fresh", "Aug_2016_2026_fresh"), pooled$window), ]
 window_table <- data.frame(
@@ -178,19 +197,19 @@ window_table <- data.frame(
   Zero = pooled$zero_cells, Raw = pooled$raw_significant_cells,
   BH = pooled$BH_significant_cells,
   Min_raw = sprintf("%.3f", pooled$min_raw_p), Min_BH = sprintf("%.2f", pooled$min_BH_p))
-knitr::kable(window_table, format = "html", row.names = FALSE,
+report_table(window_table,
   col.names = c("August window", "Reports", "Zero cells", "Raw significant", "BH significant", "Minimum raw p", "Minimum BH p"),
-  caption = "Table 2. Temporal comparison within the same 30 six-kilometre hexagons and the same fresh download. Significance counts refer to cells.")
+  caption = "Table 4. Temporal comparison within the same 30 six-kilometre hexagons and the same fresh download. Significance counts refer to cells.")
 ```
 
-```{r significant-cells, results='asis'}
+```{r significant-cells}
 significant <- read.csv(file.path(report_dir, "data", "local_significant_cells.csv"), check.names = FALSE)
 significant <- significant[order(significant$cell_id), ]
 significant$p_perm <- sprintf("%.3f", significant$p_perm)
 significant$p_BH <- sprintf("%.2f", significant$p_BH)
-knitr::kable(significant, format = "html", row.names = FALSE,
+report_table(significant,
   col.names = c("Cell ID", "Reports", "Raw p", "BH-adjusted p", "LISA category"),
-  caption = "Table 3. Cells passing BH adjustment in the pooled August 2016–2026 analysis.")
+  caption = "Table 5. Cells passing BH adjustment in the pooled August 2016–2026 analysis.")
 ```
 
 Low–Low means low relative to the analysis mean. The three significant cells are not necessarily three separate regions. These accumulated reporting patterns do not establish bee abundance or annual hotspot persistence.
@@ -205,7 +224,7 @@ We compared study extents and then time windows. In the older three-year snapsho
 
 The temporal comparison held the 30-cell geometry fixed. Further scale checks should assess spatial detail and data coverage, rather than maximize significance.
 
-![Figure 2. Fresh three-August and eleven-August results in Interior30. Colored outlines identify cells passing BH adjustment; cell IDs correspond to Table 3. The shared count scale supports comparison of accumulated reports, without standardizing for the number of years or observer effort.](assets/temporal_lisa.png){width=100%}
+![Fresh three-August and eleven-August results in Interior30. Colored outlines identify cells passing BH adjustment; cell IDs correspond to Table 5. The shared count scale supports comparison of accumulated reports, without standardizing for the number of years or observer effort.](assets/temporal_lisa.png){width=100%}
 
 :::
 
@@ -284,15 +303,10 @@ If the team updated the methodology (from Report 1), please include a descriptio
 ::: {.answer}
 We progressed from the county grid to fixed subsets, then extended the August window. The grid covers the county rather than centering on individual observations. August holds the calendar month constant without assuming an identical activity peak across species.
 
-Table: Table A1. Study-area selection from the original 6 km grid.
-
-| Stage | Selection rule | Cells |
-|:--|:--|--:|
-| County grid | Complete hexagons intersecting the 2024 Kent boundary | 95 |
-| Developed candidates | NLCD 2025 classes 21–24 cover at least 30% of a cell | 36 |
-| Developed core | Largest Queen-connected component of those candidates | 33 |
-| Urban58 | Core plus one ring of neighbors in the original county grid | 58 |
-| Interior30 | Degree equals six within Urban58, followed by the largest candidate component | 30 |
+```{r study-area-table-appendix}
+report_table(study_area, caption = "Table A1. Study-area selection from the original 6 km grid.",
+             col.names = c("Stage", "Selection rule", "Cells"), align = c("l", "l", "r"))
+```
 
 The 58-to-30 rule used geometry, without filtering on report counts or p-values. Neighbor counts were calculated once within Urban58; candidate cells were not repeatedly peeled. The largest candidate component was retained, with ties resolved by the smallest numeric cell ID. This mask was then fixed across years. Interior30 differs from the 33-cell developed core; not every retained cell must meet the developed threshold. Both temporal analyses had one connected component and no isolates.
 
@@ -317,14 +331,16 @@ Include a map of the study area (one that could be used in the poster).
 ::: {.answer}
 Table B1 uses the older snapshot; Table B2 and the main comparison use the new download. The fresh three-year Interior30 count is 353 rather than 338. These snapshots must remain distinct.
 
-Table: Table B1. Earlier frozen August 2023–2025 extent comparison.
+```{r table-b1}
+b1 <- data.frame(Extent = c("Urban58", "Interior30"), Reports = c(412, 338),
+                 Zero = c(24, 4), HHLL = c("6 / 4", "2 / 4"), BH = c(0, 0),
+                 MinBH = c("0.1657", "0.1200"))
+report_table(b1, caption = "Table B1. Earlier frozen August 2023–2025 extent comparison.",
+  col.names = c("Extent", "Reports", "Zero cells", "Raw HH / LL", "BH-significant cells", "Minimum BH p"),
+  align = c("l", "r", "r", "c", "r", "r"))
+```
 
-| Extent | Reports | Zero cells | Raw HH / LL | BH-significant cells | Minimum BH p |
-|:--|--:|--:|:--:|--:|--:|
-| Urban58 | 412 | 24 | 6 / 4 | 0 | 0.1657 |
-| Interior30 | 338 | 4 | 2 / 4 | 0 | 0.1200 |
-
-```{r fresh-annual, results='asis'}
+```{r fresh-annual}
 annual <- read.csv(file.path(report_dir, "data", "local_annual_counts.csv"), check.names = FALSE)
 annual_table <- annual[, c("year", "county_reports", "Urban58_reports", "Interior30_reports",
                           "Interior30_zero_cells", "Interior30_obscured")]
@@ -332,7 +348,7 @@ annual_table$year <- as.character(annual_table$year)
 annual_table <- rbind(annual_table, data.frame(year = "Total", county_reports = sum(annual$county_reports),
   Urban58_reports = sum(annual$Urban58_reports), Interior30_reports = sum(annual$Interior30_reports),
   Interior30_zero_cells = NA, Interior30_obscured = sum(annual$Interior30_obscured)))
-knitr::kable(annual_table, format = "html", row.names = FALSE,
+report_table(annual_table,
   col.names = c("Year", "County reports", "Urban58 reports", "Interior30 reports", "Interior30 zero cells", "Interior30 obscured"),
   caption = "Table B2. August records in the fresh snapshot. County records were clipped by public coordinates; the same Interior30 cells were used every year. The zero-cell column is annual and is not summed.")
 ```
