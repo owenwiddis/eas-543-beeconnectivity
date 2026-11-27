@@ -1,12 +1,12 @@
 ---
 title: "Kent County Bee Reporting Patterns"
 author: "Claire Ye, Minhai Li, Owen Widdis"
-subtitle: EAS543 · Preliminary analysis
+subtitle: "EAS543 · Preliminary Analysis"
 output:
   pdf_document:
-    toc: true
-    toc_depth: '2'
+    toc: false
     latex_engine: xelatex
+    fig_caption: true
   html_document:
     self_contained: true
     toc: true
@@ -25,20 +25,22 @@ knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, error = FA
 options(knitr.kable.NA = "—")
 
 # ---- One table style for the whole report (HTML and PDF) ----------------------
-# report_table() prints the caption as a bold line above the table, then the
-# table in the right format for the output: HTML for Knit to HTML, LaTeX for PDF.
-# Use it for every table; hard-coding an HTML-only kable is what broke the PDF.
+# report_table() prints a bold caption, then the table in the right format for the
+# output. In the PDF, caption and table are kept together on one page, and long
+# text columns can be wrapped with `widths` instead of shrinking the font.
 if (!requireNamespace("kableExtra", quietly = TRUE)) install.packages("kableExtra")
-report_table <- function(x, caption, col.names = names(x), align = NULL) {
+report_table <- function(x, caption, col.names = names(x), align = NULL, widths = NULL) {
   fmt <- if (knitr::is_latex_output()) "latex" else "html"
   tab <- knitr::kable(x, format = fmt, col.names = col.names, align = align,
                       row.names = FALSE, booktabs = TRUE, linesep = "")
-  tab <- if (fmt == "latex") {
-    kableExtra::kable_styling(tab, latex_options = c("striped", "scale_down", "HOLD_position"), font_size = 9)
-  } else {
-    kableExtra::kable_styling(tab, bootstrap_options = c("striped", "condensed"),
-                              full_width = FALSE, position = "left")
+  if (fmt == "latex") {
+    tab <- kableExtra::kable_styling(tab, latex_options = c("striped", "HOLD_position"), font_size = 9)
+    for (i in seq_along(widths)) if (!is.na(widths[i])) tab <- kableExtra::column_spec(tab, i, width = widths[i])
+    return(knitr::asis_output(paste0("\n\n\\begin{minipage}{\\linewidth}\n\\textbf{", caption,
+                                     "}\n\n", tab, "\n\\end{minipage}\n\n")))
   }
+  tab <- kableExtra::kable_styling(tab, bootstrap_options = c("striped", "condensed"),
+                                   full_width = FALSE, position = "left")
   knitr::asis_output(paste0("\n\n**", caption, "**\n\n", tab, "\n\n"))
 }
 
@@ -50,55 +52,21 @@ data_dir   <- here("data", "pilot_inputs")
 report_dir <- here("reports", "kent_report")
 
 required <- file.path(report_dir, c(
-  "assets/urban58_original_pooled.png", "assets/temporal_lisa.png",
-  "assets/study_area.png", "assets/filter_comparison.png", "assets/original_county_2025.png",
-  "data/local_original_annual.csv", "data/local_annual_counts.csv",
+  "assets/temporal_lisa.png", "assets/study_area.png", "assets/filter_comparison.png",
+  "assets/urban58_2023.png", "assets/urban58_2024.png", "assets/urban58_2025.png",
+  "data/local_original_annual.csv", "data/local_annual_counts.csv", "data/local_global_moran.csv",
   "data/local_pooled_comparison.csv", "data/local_significant_cells.csv"))
 missing <- required[!file.exists(required)]
-if (length(missing)) stop("Run Build_Kent_Report.R from the original project first. Missing: ",
-                          paste(missing, collapse = ", "))
-
+if (length(missing)) stop("Missing report inputs: ", paste(missing, collapse = ", "))
 ```
 
-## Research Question
+# Research Question
 
-::: {.answer}
-Where do relatively high and low counts of reported observations of 3 bee species occur within Kent County, Michigan, and how do reported patterns compare among August 2023, August 2024, and August 2025 using the same spatial units? We extended this exploratory question by comparing the three-August window with August records from 2016–2026 in a fixed 30-cell study area. How do patterns from the shorter time window compare with August records from 2016–2026 in a fixed 30-cell interior area?
-:::
+Where do relatively high and low counts of reported observations of three bee species occur within Kent County, Michigan, and how do these patterns compare among August 2023, August 2024, and August 2025 using the same spatial units? Additionally, how do patterns from this three-August window compare with August records from 2016–2026 in a fixed 30-cell interior area?
 
-## Exploratory Data Analysis
+# Exploratory Data Analysis (EDA and ESDA)
 
-::: {.answer}
-
-We combined research-grade iNaturalist records of three bee species within Kent County: *Apis mellifera*, *Bombus impatiens*, and *Xylocopa virginica*. We cleaned the data by removing duplicate UUIDs, clipping records to the 2024 Kent County boundary, and assigning each record to a hexagonal cell. The main analysis compares August 2023, 2024, and 2025; a longer window covers 11 Augusts, 2016–2026. We kept hexagons with zero records, because removing them would leave gaps in the neighbor structure and inflate the mean count used in the LISA analysis. A zero means no record was reported, not that bees were absent.
-
-All spatial data were projected to NAD83 / Conus Albers (EPSG:5070), an equal-area projection with units in meters, so that hexagon areas and distances are comparable across the study area. The hexagonal grid contained 95 hexagons with 6km hexagons (measured between opposite sides).
-
-:::
-
-
-### Annual Observations
-
-The county-wide totals show an increase in reported observations across the three August periods, while these differences should not be interpreted as evidence of increasing bee abundance because they are observation from individual observers rather than collected through standardized surveys.
-
-```{r eda-annual-summary}
-
-annual_original <- read.csv(file.path(report_dir, "data", "local_original_annual.csv"),
-  check.names = FALSE
-)
-
-# Retain only year and full-county observation totals
-annual_95 <- annual_original[, 1:2]
-
-
-report_table(annual_95,
-  col.names = c("Year", "County observations (95 cells)"),
-  caption = "Table 1. Annual August bee observation totals across the 95-cell Kent County grid, 2023–2025.")
-
-```
-
-
-### Spatial distribution of observations
+We combined research-grade iNaturalist records of three bee species within Kent County: *Apis mellifera*, *Bombus impatiens*, and *Xylocopa virginica*. We removed duplicate UUIDs, clipped records to the 2024 Kent County boundary, and assigned each record to a 6 km hexagon (95 cells, measured between opposite sides). All layers were projected to NAD83 / Conus Albers (EPSG:5070), an equal-area projection in meters. We kept hexagons with zero records, because removing them would leave gaps in the neighbor structure and inflate the mean count used by Moran's I; a zero means no record was reported, not that bees were absent. We used two downloads of iNaturalist records: the **first download**, used for the annual 2023–2025 analyses, and a **second download** (16 November 2026), used to compare August 2023–2025 with August 2016–2026. Records are added and re-identified over time, so the two downloads give slightly different totals.
 
 ```{r eda-load-data, include=FALSE}
 # data_dir is defined in the setup chunk (repo root: data/pilot_inputs/)
@@ -115,8 +83,21 @@ read_bees <- function(year) {
 bees_all <- rbind(read_bees(2023), read_bees(2024), read_bees(2025))
 ```
 
+## Records by year and species
 
-```{r eda-point-map, fig.width=11, fig.height=4.6, fig.cap="Figure 1. Locations of August bee records in Kent County. The annual panels (2023–2025) use the same files as the analysis; when available, a fourth panel pools all Augusts 2016–2026 from the second download. Each point is one iNaturalist report, not an individual bee."}
+```{r eda-species-table}
+species_tab <- bees_all[!duplicated(bees_all$uuid), ]
+species_tab <- as.data.frame.matrix(table(species_tab$year, species_tab$species))
+species_tab <- cbind(Year = rownames(species_tab), species_tab, Total = rowSums(species_tab))
+report_table(species_tab,
+  caption = "Table 1. August bee records in Kent County by year and species (first download).")
+```
+
+Reported records roughly doubled between August 2023 and August 2025, and *Bombus impatiens* accounts for `r round(100 * sum(species_tab[['Bombus impatiens']]) / sum(species_tab$Total))`% of all records. These are individual reports rather than standardized surveys, so the increase reflects reporting activity, not a tested change in bee abundance.
+
+## Spatial distribution of observations
+
+```{r eda-point-map, fig.width=11, fig.height=4.6, fig.cap="Locations of August bee records in Kent County. Annual panels (2023–2025) use the first download; when available, the fourth panel pools all Augusts 2016–2026 from the second download. Each point is one iNaturalist report, not an individual bee."}
 library(sf)
 library(ggplot2)
 
@@ -157,57 +138,68 @@ ggplot() +
   theme(strip.text = element_text(face = "bold", size = 12))
 ```
 
-## Preliminary Results
+Records concentrate in the southern half of the county around the Grand Rapids metropolitan area, with few reports in the agricultural north. Figure 1 also shows why counts per cell are highly uneven.
 
-::: {.question}
-Here, we present the relevant initial analytical tests we conducted. Our findings are summarized tables, graphs, and maps, and include brief descriptions highlighting assumptions and main results.
+# Preliminary Results
 
-:::
+## Study areas
 
-### Study Areas
-
-::: {.answer}
-We narrowed the 95-hexagon county grid in four steps (Table 2). First, 36 cells that had at least 30% cover of NLCD 2025 developed classes 21–24 (open space and low, medium, and high intensity). Of these, the largest queen-connected group formed a 33-cell developed core. We then added one ring of neighboring cells from the county grid around the core, giving a 58-cell focal area, which we called **Urban 58**. Finally, to check whether results depend on cells at the edge of the study area, we defined **Interior 30**: cells whose six neighbors all fall within Urban 58, keeping the largest connected group of these. Interior 30 is also the fixed area for the longer 2016–2026 August analysis.
-
-Interior 30 was defined by geometry alone, without reference to report counts or LISA p-values. For each cell, we checked once against the full Urban 58 area whether all six queen neighbors were inside it. We then kept the largest queen-connected group of qualifying cells, breaking ties by the smallest cell ID, and held this mask fixed across all years. Because selection was geometric, Interior 30 does not match the developed core: some retained cells fall below the 30% developed threshold. In both temporal analyses, the study area formed a single connected component with no isolated cells.
+We narrowed the 95-hexagon county grid in four steps (Table 3). First, 36 cells had at least 30% cover of NLCD 2025 developed classes 21–24 (open space and low, medium, and high intensity). The largest queen-connected group of these formed a 33-cell developed core, and adding one ring of neighboring cells gave a 58-cell focal area, **Urban 58**, which keeps 98–99% of records while removing mostly agricultural cells. To test whether results depend on cells at the edge of the study area, we defined **Interior 30**: cells whose six queen neighbors all fall within Urban 58, keeping the largest connected group of these (ties broken by the smallest cell ID). Interior 30 was selected by geometry alone, without reference to counts or p-values, and it is the fixed area for the 2016–2026 comparison. Both subsets form a single connected component with no isolated cells.
 
 ```{r study-area-table}
 study_area <- data.frame(
-  Stage = c("County grid", "Developed candidates", "Developed core", "Urban58", "Interior30"),
+  Stage = c("County grid", "Developed candidates", "Developed core", "Urban 58", "Interior 30"),
   Rule = c("Complete hexagons intersecting the 2024 Kent boundary",
            "NLCD 2025 classes 21–24 cover at least 30% of a cell",
-           "From the 36 developed candidates, keep the largest group connected by queen contiguity (shared edges or vertices)",
+           "Largest queen-connected group of the 36 developed candidates (shared edges or vertices)",
            "Core plus one ring of neighbors in the original county grid",
-           "First require all six queen neighbors of each cell to be within Urban58; then keep the largest queen-connected group of the qualifying cells"),
+           "All six queen neighbors within Urban 58; largest queen-connected group of these cells"),
   Cells = c(95, 36, 33, 58, 30))
-report_table(study_area, caption = "Table 2. Study-area selection from the original 6 km grid.",
-             col.names = c("Stage", "Selection rule", "Cells"), align = c("l", "l", "r"))
+report_table(study_area, caption = "Table 2. Study-area selection from the 6 km county grid.",
+             col.names = c("Stage", "Selection rule", "Cells"), align = c("l", "l", "r"),
+             widths = c(NA, "10.5cm", NA))
 ```
 
-### Analytical Methods
+## Global spatial autocorrelation
 
-We tested for local clustering of recorded observations with Local Moran’s I (Anselin, 1995), using queen contiguity and row-standardized weights. Significance was assessed with 999 conditional permutations and a two-sided test, and p-values were adjusted for multiple comparisons within each map using the Benjamini–Hochberg procedure (Benjamini & Hochberg, 1995). A High–High cell has an above-average count surrounded by above-average neighbors; a Low–Low cell is below average with below-average neighbors. NLCD 2025 land cover was used only to define the study area, not as a variable in the LISA.
-:::
+Before running LISA, we tested each map for global spatial autocorrelation with Moran's I (Moran, 1950), using queen-contiguity, row-standardized weights, 999 permutations, and a one-sided test for positive autocorrelation.
 
-::: {.question}
-Include a brief description of your findings highlighting assumptions employed to analyze the data (e.g., all observations above 1500 m MSL were excluded due…) and main results.
-:::
+```{r global-moran}
+gm <- read.csv(file.path(report_dir, "data", "local_global_moran.csv"), check.names = FALSE)
+gm$p_value <- ifelse(gm$p_value <= 0.001, "≤ 0.001", sprintf("%.3f", gm$p_value))
+gm$area <- sub("Urban58", "Urban 58", sub("Interior30", "Interior 30", gm$area))
+report_table(gm[, c("area", "window", "n_cells", "reports", "moran_I", "expected_I", "p_value")],
+  col.names = c("Study area", "August window", "Cells", "Reports", "Moran's I", "Expected I", "p (999 permutations)"),
+  caption = "Table 3. Global Moran's I for each map analysed with LISA (first download).")
+```
 
-::: {.answer}
-As reported in Table 1, Kent County had 95, 116, and 208 August bee records in 2023, 2024, and 2025. Urban 58 kept nearly all of them (94, 115, and 203, or 98–99%), even though 33, 38, and 27 of its 58 cells had no records in those years. These totals reflect variation in reporting, not a tested trend in bee populations.
+Global Moran's I was positive and significant for every map (p <= 0.007), so reported counts were spatially clustered in each year and in the pooled 2023–2025 maps. Clustering was strongest in August 2025 (I = 0.59 county-wide; 0.60 in Urban 58), moderate in 2023 (0.32–0.36), and weak in 2024 (0.04–0.06), when a single cell held 66 of the year's 116 records. A p-value of 0.001 is the smallest possible with 999 permutations. These results justify examining where clusters occur with LISA.
 
+## Local clustering (LISA)
 
-```{r original-annual}
+We identified local clusters with Local Moran's I (Anselin, 1995), using the same weights as the global Moran's I test. Significance was assessed with 999 conditional permutations and a two-sided test, and p-values were adjusted within each map using the Benjamini–Hochberg (BH) procedure (Benjamini & Hochberg, 1995). A High–High cell has an above-average count surrounded by above-average neighbors; a Low–Low cell is below average with below-average neighbors. NLCD 2025 land cover was used only to define the study areas, not as a variable in either test.
+
+### Annual comparison, August 2023–2025
+
+Kent County had 95, 116, and 208 August records in 2023, 2024, and 2025, and Urban 58 kept nearly all of them (94, 115, and 203) even though 33, 38, and 27 of its 58 cells had no records (Table 4). Only August 2025 produced cells that remained significant after BH adjustment: five High–High cells county-wide and three in Urban 58, all in the Grand Rapids metropolitan core (Figure 3).
+
+```{r annual-results}
 annual_original <- read.csv(file.path(report_dir, "data", "local_original_annual.csv"), check.names = FALSE)
 report_table(annual_original,
-  col.names = c("Year", "County reports", "Urban 58 reports", "Urban 58 zero cells",
-                "County BH HH", "Urban58 BH HH"),
-  caption = "Table 3. Original August 2023–2025 annual results. County = 95 cells; Urban58 = 58 cells. HH = High–High cells with BH-adjusted p < 0.05.")
+  col.names = c("Year", "County records", "Urban 58 records", "Urban 58 zero-record cells",
+                "County High–High (BH)", "Urban 58 High–High (BH)"),
+  caption = "Table 4. Annual August results, 2023–2025 (first download). County = 95 cells; Urban 58 = 58 cells. High–High counts are cells with BH-adjusted p < 0.05.")
 ```
 
-![Original pooled Urban 58 map: 412 bee reports for three different years (2023-2025) during the month of August. Colored outlines identify 10 raw-significant cells (6 High–High, 4 Low–Low); none passed BH adjustment. Green fill represents report counts.](assets/urban58_original_pooled.png){width=90%}
+```{r annual-lisa, out.width="32%", fig.show="hold", fig.cap="BH-adjusted LISA in Urban 58 for August 2023, 2024, and 2025 (999 permutations, adjusted p < 0.05). Only 2025 has significant cells: three High–High cells in the Grand Rapids core."}
+knitr::include_graphics(file.path(report_dir, "assets", sprintf("urban58_%d.png", 2023:2025)))
+```
 
-The 30-cell comparison contained **353 reports** in August 2023–2025 and **619 reports** in August 2016–2026. Zero-record cells declined from four to none. The longer window identified three BH-significant cells: one High–High and two Low–Low. The shorter window identified none after adjustment. Within this fresh snapshot, Interior30 contained 75, 103, and 175 reports in 2023, 2024, and 2025, respectively (Table B2); these are descriptive reporting differences.
+Although 2023, 2024 and the pooled maps were globally clustered (Table 3), none of their individual cells passed BH adjustment. The global test assesses the whole map at once, whereas the LISA tests each of 58–95 cells separately; after correction, no single cell carried strong enough evidence on its own.
+
+### Three Augusts versus eleven Augusts in Interior 30
+
+In the second download, the same 30 Interior 30 cells contained 353 reports in August 2023–2025 and 619 in August 2016–2026 (Table 5). Cells with no reports fell from four to none. With 30 tests, about 1–2 cells would reach unadjusted p < 0.05 by chance, which BH adjustment accounts for: 7 cells had unadjusted p < 0.05 in the shorter window but none survived adjustment, while pooling eleven Augusts strengthened the evidence enough for 3 of 6 cells to remain significant (adjusted p = 0.04).
 
 ```{r window-comparison}
 pooled <- read.csv(file.path(report_dir, "data", "local_pooled_comparison.csv"), check.names = FALSE)
@@ -225,12 +217,11 @@ window_table <- data.frame(
   BH = pooled$BH_significant_cells,
   Min_raw = sprintf("%.3f", pooled$min_raw_p), Min_BH = sprintf("%.2f", pooled$min_BH_p))
 report_table(window_table,
-  col.names = c("August window", "County reports", "Interior30 reports", "Zero cells",
-                "Raw significant", "BH significant", "Minimum raw p", "Minimum BH p"),
-  caption = "Table 4. County totals before the Interior30 filter and reports retained in the 30 six-kilometre hexagons. Zero and significance counts refer to Interior30 cells. Both windows use the same fresh download.")
+  col.names = c("August window", "County reports", "Interior 30 reports", "Zero cells",
+                "Unadjusted p < 0.05", "BH p < 0.05", "Smallest unadjusted p", "Smallest BH p"),
+  widths = c("1.7cm", "1.4cm", "1.6cm", "1.1cm", "1.7cm", "1.3cm", "1.8cm", "1.4cm"),
+  caption = "Table 5. Two August windows in the same 30 Interior 30 hexagons (second download). County reports are totals before the Interior 30 filter; zero and significance columns count Interior 30 cells.")
 ```
-
-The BH-significant Interior30 cells contained **0 reports** for August 2023–2025, when no cells passed BH correction, and **`r sum(significant_cells$bee_count)` reports** for August 2016–2026, across the three cells listed below.
 
 ```{r significant-cells}
 significant <- read.csv(file.path(report_dir, "data", "local_significant_cells.csv"), check.names = FALSE)
@@ -238,21 +229,11 @@ significant <- significant[order(significant$cell_id), ]
 significant$p_perm <- sprintf("%.3f", significant$p_perm)
 significant$p_BH <- sprintf("%.2f", significant$p_BH)
 report_table(significant,
-  col.names = c("Cell ID", "Reports", "Raw p", "BH-adjusted p", "LISA category"),
-  caption = "Table 5. Cells passing BH adjustment in the pooled August 2016–2026 analysis.")
+  col.names = c("Cell ID", "Reports", "Unadjusted p", "BH-adjusted p", "LISA category"),
+  caption = "Table 6. Cells passing BH adjustment in the pooled August 2016–2026 analysis.")
 ```
 
-Low–Low means low relative to the analysis mean. The three significant cells are not necessarily three separate regions. These accumulated reporting patterns do not establish bee abundance or annual hotspot persistence.
-:::
-
-::: {.question}
-Indicate if there is any test that needs to be rerun with different parameters.
-:::
-
-::: {.answer}
-We compared study extents and then time windows. In the older three-year snapshot, reducing Urban58 to Interior30 lowered the zero-cell proportion from 41.4% to 13.3%; neither extent had BH-significant cells. Interior30 retained 51.7% of Urban58's full-hexagon area. That percentage does not measure retained county area or ecological information.
-
-The temporal comparison held the 30-cell geometry fixed. Further scale checks should assess spatial detail and data coverage, rather than maximize significance.
+Cell 38 is a High–High cell holding 122 of the 619 reports (20%); cells 40 and 46 are Low–Low cells with 3 and 1 reports, surrounded by similarly low cells (Figure 4). These are patterns in reporting, not evidence of bee abundance or of hotspots that persist from year to year.
 
 ```{r interior-ready, include=FALSE}
 interior_ready <- all(file.exists(file.path(here::here(), c(
@@ -262,13 +243,13 @@ interior_ready <- all(file.exists(file.path(here::here(), c(
   "outputs/figures/kent_aug2016_2026/Aug_2016_2026_fresh_LISA.csv")))) &&
   requireNamespace("patchwork", quietly = TRUE)
 fig2_cap <- if (interior_ready) {
-  "Figure 2. Interior30 by August window. The left column uses a shared count scale. The right column shows BH-adjusted LISA significance in the same cells. Labels are the cell IDs from Table 5. Counts are pooled reports, with no adjustment for the number of years or for observer effort."
+  "Interior30 by August window. The left column uses a shared count scale. The right column shows BH-adjusted LISA significance in the same cells. Labels are the cell IDs from Table 6. Counts are pooled reports, with no adjustment for the number of years or for observer effort."
 } else {
-  "Figure 2. Three-August and eleven-August results in Interior30 (second download). Colored outlines identify cells passing BH adjustment; cell IDs correspond to Table 5. The shared count scale supports comparison of accumulated reports, without standardizing for the number of years or observer effort."
+  "Three-August and eleven-August results in Interior30 (second download). Colored outlines identify cells passing BH adjustment; cell IDs correspond to Table 6. The shared count scale supports comparison of accumulated reports, without standardizing for the number of years or observer effort."
 }
 ```
 
-```{r interior-temporal-maps, fig.width=9, fig.height=8.5, dpi=150, out.width="100%", fig.cap=fig2_cap}
+```{r interior-temporal-maps, fig.width=8, fig.height=6.5, dpi=150, out.width="100%", fig.cap=fig2_cap}
 analysis_root <- here::here()
 interior_inputs <- c(
   hexes = file.path(analysis_root, "data/pilot_inputs/kent_urban_focus_58hex.geojson"),
@@ -353,117 +334,56 @@ if (!interior_ready) {
 }
 ```
 
-:::
+**Sensitivity of the study area.** Using the first download, reducing Urban 58 to Interior 30 lowered the share of zero-record cells from 41.4% to 13.3%, but neither extent had BH-significant cells in the pooled 2023–2025 map (Appendix B).
 
-::: {.question}
-Indicate and discuss challenges.
-:::
-
-::: {.answer}
-We have not established an optimal grid size or transferability to other counties. Urban58 was informed by reporting patterns, so the subset analyses remain exploratory. Queen connectivity is not evidence of bee movement. 
-
-Boundary effects may contribute to low or zero counts in the county-wide grid. Some hexagons intersect Kent County only partly, and only records within the county were counted, so these cells have smaller areas contributing to their counts. We have not quantified how much this explains the observed zeros.
-:::
+**Assumptions.** Records are research-grade iNaturalist reports, not abundance; a zero means no record was reported. Only August records were used, holding the calendar month constant. Obscured-coordinate records were retained (230 of 619 Interior 30 records, 37%). Counts are not adjusted for observer effort. Weights use queen contiguity (row-standardized), and local significance uses 999 permutations with BH-adjusted p < 0.05.
 
 # Conclusions
 
-::: {.question}
-Highlight the main findings and how they connect to the research question
-:::
+## Main findings
 
-::: {.answer}
-Our results identify local reporting patterns and their sensitivity to the temporal window. The eleven-August comparison retained cells 38, 40, and 46 after BH adjustment, extending our original three-year description. This is not a formal test of change between years or an explanation of the spatial differences.
-:::
+Reported bee counts were spatially clustered in every August map (global Moran's I, p ≤ 0.007), and was strongest in 2025. Locally, only August 2025 produced High–High cells that passed BH adjustment (five county-wide, three in Urban 58), all within the Grand Rapids metropolitan area. Pooling August 2016–2026 within Interior 30 revealed one High–High cell (cell 38, 122 reports) in the same core and two Low–Low cells (40 and 46) to the north, while the three-August window identified none after adjustment. The location of the main cluster is consistent across windows, which answers our question of where high and low counts occur. However, since counts are not adjusted for observer effort, the cluster likely  reflects where people tend to record observations.
 
-::: {.question}
-At this point, the teams have a better understanding of the data and any challenges with the analysis. Indicate if the team would like to consider any changes after this initial exploratory phase.
+## Proposed changes
 
-For example:
+- Normalize bee records by all iNaturalist insect records in the same cell and month, to separate observer effort from bee reporting.
+- Test land cover, park access, and road distance as explanatory variables, informed by work on uneven citizen-science effort (Tang et al., 2021).
+- Replicate the protocol in one or two additional Lower Peninsula counties selected by data-coverage criteria.
 
-- Test a different independent variable.
-- Look for more literature to help the discussion section.
-- Reduce the study area or analyze a large study area.
-- Indicate if any test needs to be rerun with different parameters.
-:::
+## Challenges
 
-::: {.answer}
-The eleven-August extension is complete. Future explanatory variables could include land cover, park access, and road distance, informed by work on uneven citizen-science effort (Tang et al., 2021). These variables were not predictors in our LISA analysis. We could test the protocol in two additional Lower Peninsula counties at different latitudes, selected using stated data-coverage criteria.
-:::
+- **Observer effort:** our data lack standardized survey effort, so ecological variation and reporting activity are confounded.
+- **Location precision:** 37% of Interior 30 records have obscured coordinates, randomized by iNaturalist, which can place them in the wrong hexagon (iNaturalist, n.d.).
+- **Scale:** the 6 km grid was chosen for data coverage; we have not established an optimal grid size, and edge hexagons that are only partly inside the county have less area contributing records.
+- **Data sources at different scales:** the 30 m NLCD layer is much finer than the 6 km grid, and a single 2025 layer does not represent eleven years of landscape change (USGS, 2026).
+- **Study-area selection:** Urban 58 was partly informed by where records occur, so the subset analyses remain exploratory.
 
-::: {.question}
-Indicate the challenges:
+## Tests not completed
 
-For example:
+- **Effort-adjusted LISA:** requires downloading all iNaturalist insect records for the same cells and months; not yet collected.
+- **Regression with landscape predictors:** deferred until effort is addressed, because counts are non-normal and effort-confounded.
+- **SKATER regionalization:** would group connected cells using standardized ecological variables (*rgeoda* documentation); deferred for the same reason.
 
-- Scale or level of detail of the data
-- Data sources do not share the same scale.
-:::
-
-::: {.answer}
-We have not separated ecological variation from observation effort, and our data lack standardized survey duration. Observer and date information could help evaluate repeated visits; prolific observers' records should not automatically be removed.
-
-**230 of 619 Interior30 records (37.2%)** have obscured locations. Their randomized public coordinates can affect hexagon assignment (iNaturalist, n.d.). The 30 m NLCD layer cannot capture every habitat feature, and a fixed 2025 layer does not reconstruct eleven years of landscape change (USGS, 2024).
-:::
-
-::: {.question}
-List and describe any tests the team could not run due to time constraints.
-
-For example:
-
-- The team ran only one of the three regression models.
-- The team could not run a section of the analysis and interpret the results.
-- If the team can only run the EDA/ESDA due to code issues, use the appendix to describe the problem(s) as accurately as possible.
-:::
-
-::: {.answer}
-Further EDA/ESDA would examine species/year distributions, coordinate-quality sensitivity, and predefined time windows. Pandemic-related reporting changes and effort-adjusted regression remain untested. LISA is already ESDA; additional diagnostics would extend it. A future SKATER analysis could group connected cells using standardized ecological variables and a spatial contiguity constraint, then compare their reporting patterns descriptively (*rgeoda* documentation). Proposed data and effort checks appear in Appendix D.
-:::
+No coding problems prevented the analyses reported here.
 
 # Appendix
 
-## A Study area and methodology changes
+## A Methodology changes and study area
 
-::: {.question}
-If the team updated the methodology (from Report 1), please include a description of the changes in the Appendix.
-:::
+Since Report 1, the project moved from a connectivity grid of 3 × 5 km cells to 6 km hexagons covering the whole county, from one month of one year to August 2023–2025 plus August 2016–2026, and from county-wide analysis to two fixed subsets (Urban 58 and Interior 30). We added global Moran's I before LISA and Benjamini–Hochberg adjustment of local p-values. Connectivity metrics and regionalization were deferred (see Tests not completed).
 
-::: {.answer}
-We progressed from the county grid to fixed subsets, then extended the August window. The grid covers the county rather than centering on individual observations. August holds the calendar month constant without assuming an identical activity peak across species.
+![Kent County, Michigan, and the fixed analysis extents. The black outline is the 2024 county boundary; shaded cells show Urban 58 and its Interior 30 subset. Full hexagons are displayed; observations were clipped to the county.](assets/study_area.png){width=70%}
 
-```{r study-area-table-appendix}
-report_table(study_area, caption = "Table A1. Study-area selection from the original 6 km grid.",
-             col.names = c("Stage", "Selection rule", "Cells"), align = c("l", "l", "r"))
-```
+## B Reporting totals and sensitivity results
 
-The 58-to-30 rule used geometry, without filtering on report counts or p-values. Neighbor counts were calculated once within Urban58; candidate cells were not repeatedly peeled. The largest candidate component was retained, with ties resolved by the smallest numeric cell ID. This mask was then fixed across years. Interior30 differs from the 33-cell developed core; not every retained cell must meet the developed threshold. Both temporal analyses had one connected component and no isolates.
-
-Completed inputs include 11 county-clipped annual files, `kent_bees_YYYY_08.csv`, and a pooled `kent_bees_2016_2026_08.csv` in `data/pilot_inputs_aug2016_2026/`. The fresh API download was collected on 16 November 2026 (UTC). The original 2024 county boundary and frozen cell IDs were reused. Annual NLCD 2025 (30 m) informed the Urban58 selection; it was not a predictor in the LISA test (USGS, 2024).
-:::
-
-::: {.question}
-Include a map of the study area (one that could be used in the poster).
-:::
-
-::: {.answer}
-![Figure A1. Kent County, Michigan, and the fixed analysis extents. The black outline is the original 2024 county boundary; the shaded cells show Urban58 and its Interior30 subset. Full hexagons are displayed, while observations were clipped to the county.](assets/study_area.png){width=75%}
-
-![Figure A2. Original frozen August 2023–2025 counts in Urban58 and Interior30, with a shared extent and color scale. The Interior30 mask used six neighbors within Urban58 and the largest candidate component; it did not use counts or p-values. Urban58 itself was an observation-informed exploratory selection.](assets/filter_comparison.png){width=100%}
-
-![Figure A3. Original full-county count map for August 2025: 208 reports in the 95-cell grid. This older snapshot provides context for the subsequent subset analyses and is separate from the fresh 2025 total of 225 reports.](assets/original_county_2025.png){width=80%}
-
-:::
-
-## B Reporting totals and earlier sensitivity results
-
-::: {.answer}
-Table B1 uses the older snapshot; Table B2 and the main comparison use the new download. The fresh three-year Interior30 count is 353 rather than 338. These snapshots must remain distinct.
+Table B1 uses the first download and Table B2 the second download, which is why the three-year Interior 30 count is 338 in one and 353 in the other.
 
 ```{r table-b1}
-b1 <- data.frame(Extent = c("Urban58", "Interior30"), Reports = c(412, 338),
+b1 <- data.frame(Extent = c("Urban 58", "Interior 30"), Reports = c(412, 338),
                  Zero = c(24, 4), HHLL = c("6 / 4", "2 / 4"), BH = c(0, 0),
                  MinBH = c("0.1657", "0.1200"))
-report_table(b1, caption = "Table B1. Earlier frozen August 2023–2025 extent comparison.",
-  col.names = c("Extent", "Reports", "Zero cells", "Raw HH / LL", "BH-significant cells", "Minimum BH p"),
+report_table(b1, caption = "Table B1. Pooled August 2023–2025 LISA by study extent (first download).",
+  col.names = c("Extent", "Reports", "Zero-record cells", "Unadjusted HH / LL", "BH-significant cells", "Smallest BH p"),
   align = c("l", "r", "r", "c", "r", "r"))
 ```
 
@@ -477,18 +397,13 @@ annual_table <- rbind(annual_table, data.frame(year = "Total", county_reports = 
   Interior30_zero_cells = NA, Interior30_obscured = sum(annual$Interior30_obscured)))
 report_table(annual_table,
   col.names = c("Year", "County reports", "Urban58 reports", "Interior30 reports", "Interior30 zero cells", "Interior30 obscured"),
-  caption = "Table B2. August records in the fresh snapshot. County records were clipped by public coordinates; the same Interior30 cells were used every year. The zero-cell column is annual and is not summed.")
+  caption = "Table B2. August records in the second download. County records were clipped by public coordinates; the same Interior30 cells were used every year. The zero-cell column is annual and is not summed.")
 ```
 
-:::
+![August 2023–2025 counts in Urban 58 and Interior 30 (first download), with a shared extent and color scale.](assets/filter_comparison.png){width=80%}
 
 ## C Statistical definitions and assumptions
 
-::: {.question}
-Include any assumptions the team made in the Appendix. For example, "...the team decided to include a distance-based weight matrix of 30 m based on the distance relationships reported by Laporte et al., 2020".
-:::
-
-::: {.answer}
 For window $T$, the count in cell $i$ is the sum of August reports over the selected years and three species:
 
 $$
@@ -503,11 +418,11 @@ I_i=\frac{x_i-\bar x}{m_2}\sum_jw_{ij}(x_j-\bar x),
 $$
 
 A Queen neighbor shares a boundary point with the focal cell. Its weight is $1/n_i$, where $n_i$ is the number of neighbors; other cells receive zero. Permutations fix the focal value and reallocate others. BH applies within a map, not across prior boundary/window exploration. A non-significant result indicates insufficient evidence under these settings; it does not demonstrate the absence of a spatial pattern. Higher-reporting years contribute more to pooled counts. Zero means unreported. Square-root display scales do not transform LISA inputs. The grid uses EPSG:5070; NLCD's native CRS is read from its metadata.
-:::
+
+Queen contiguity was chosen because hexagons share edges with all six neighbors, so queen and rook neighbors are identical on this grid.
 
 ## D Proposed observation-effort checks not yet implemented
 
-::: {.answer}
 We may examine species composition and bee reports per 100 matching insect reports:
 
 $$
@@ -519,32 +434,25 @@ $$
 Here $T_{u,t}$ counts insect reports in the same spatial unit and time window. Zero denominators are undefined, and small denominators require attention. These are proposed reporting measures, not completed effort corrections; species percentages do not remove unequal reporting among species.
 
 Potential inputs include [Kent County Parks](https://gis.kentcountymi.gov/agisportal/apps/sites/#/kent-county-open-data-hub/datasets/1da4383fe17f45d8a55503de9ce3bf54/about), [Kent County Street Centerlines](https://gis.kentcountymi.gov/agisportal/apps/sites/#/kent-county-open-data-hub/datasets/0e172ed021894672a21e28e7f8aefc61/about), and [USDA NAIP imagery](https://www.fsa.usda.gov/resources/aerial-photography). We would verify imagery year/resolution and restrict small-buffer habitat interpretation to adequately located records. Access and habitat comparisons would remain exploratory.
-:::
 
 # References
 
-::: {.references}
-
-Anselin, L. (1995). Local indicators of spatial association. *Geographical Analysis, 27*(2), 93–115. <https://doi.org/10.1111/j.1538-4632.1995.tb00338.x>
+Anselin, L. (1995). Local indicators of spatial association—LISA. *Geographical Analysis, 27*(2), 93–115. <https://doi.org/10.1111/j.1538-4632.1995.tb00338.x>
 
 Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *Journal of the Royal Statistical Society: Series B, 57*(1), 289–300. <https://doi.org/10.1111/j.2517-6161.1995.tb02031.x>
 
-Tang, B., Clark, J. S., & Gelfand, A. E. (2021). Modeling spatially biased citizen science effort through the eBird database. *Environmental and Ecological Statistics, 28*, 609–630. <https://doi.org/10.1007/s10651-021-00508-1>
-
-U.S. Geological Survey. (2024). *Annual NLCD Collection 1 Science Products* (version 1.2, June 2026). <https://doi.org/10.5066/P94UXNTS>
-
 iNaturalist. (n.d.). *What is geoprivacy? What does it mean for an observation to be obscured?* <https://help.inaturalist.org/en/support/solutions/articles/151000169938>
 
-*spdep* documentation. (n.d.). *Local Moran's I statistic*. <https://r-spatial.github.io/spdep/reference/localmoran.html>
+Moran, P. A. P. (1950). Notes on continuous stochastic phenomena. *Biometrika, 37*(1/2), 17–23. <https://doi.org/10.2307/2332142>
 
-R documentation. (n.d.). *Adjust P-values for Multiple Comparisons*. <https://stat.ethz.ch/R-manual/R-devel/library/stats/html/p.adjust.html>
+Tang, B., Clark, J. S., & Gelfand, A. E. (2021). Modeling spatially biased citizen science effort through the eBird database. *Environmental and Ecological Statistics, 28*, 609–630. <https://doi.org/10.1007/s10651-021-00508-1>
+
+U.S. Geological Survey. (2026). *Annual NLCD Collection 1 science products* (Version 1.2). <https://doi.org/10.5066/P94UXNTS>
 
 *rgeoda* documentation. (n.d.). *Spatial C(K)luster Analysis by Tree Edge Removal*. <https://geodacenter.github.io/rgeoda/reference/skater.html>
 
-:::
+*spdep* documentation. (n.d.). *Local Moran's I statistic*. <https://r-spatial.github.io/spdep/reference/localmoran.html>
 
-# AI disclaimer
+# AI Disclaimer
 
-::: {.answer}
-We used ChatGPT to help write and debug R and Python code, retrieve the historical iNaturalist API data, check data summaries and statistical interpretations, and organize the report, tables, and captions. AI also helped locate documentation and revise English wording. Minhai ran the R analyses locally and reviewed their Console outputs. The authors are responsible for the final interpretation, references, and submitted report.
-:::
+We used two AI tools. **ChatGPT** (OpenAI) helped write and debug R and Python code, retrieve the historical iNaturalist API data, check data summaries and statistical interpretations, and revise wording. **Claude** (Anthropic) helped restructure the GitHub repository, write the global Moran's I and density-map scripts, standardize file paths and table formatting in this R Markdown report, merge team versions of the report, and revise the report against the assignment requirements. Minhai ran the R analyses locally and reviewed their console outputs. The authors are responsible for the final interpretation, references, and submitted report.
