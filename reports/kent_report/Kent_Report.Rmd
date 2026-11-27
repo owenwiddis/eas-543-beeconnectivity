@@ -116,11 +116,27 @@ bees_all <- rbind(read_bees(2023), read_bees(2024), read_bees(2025))
 ```
 
 
-```{r eda-point-map, fig.width=10, fig.height=4.5, fig.cap="Figure 1. Locations of August bee records in Kent County, 2023–2025. Each point is one iNaturalist report, not an individual bee."}
+```{r eda-point-map, fig.width=11, fig.height=4.6, fig.cap="Figure 1. Locations of August bee records in Kent County. The annual panels (2023–2025) use the same files as the analysis; when available, a fourth panel pools all Augusts 2016–2026 from the second download. Each point is one iNaturalist report, not an individual bee."}
 library(sf)
 library(ggplot2)
 
-bees_all <- bees_all[!duplicated(bees_all$uuid), ]
+bees_all$panel <- as.character(bees_all$year)
+bees_all <- bees_all[, c("uuid", "longitude", "latitude", "panel")]
+
+# Optional fourth panel: every August 2016–2026 (second download), if the file is present
+pooled_file <- here("data", "pilot_inputs_aug2016_2026", "kent_bees_2016_2026_08.csv")
+pooled_panel <- "2016–2026 pooled"
+if (file.exists(pooled_file)) {
+  p <- read.csv(pooled_file)
+  p <- p[substr(p$observed_on, 1, 7) %in% sprintf("%d-08", 2016:2026), ]
+  bees_all <- rbind(bees_all, data.frame(
+    uuid = if ("uuid" %in% names(p)) p$uuid else paste0("pooled_", seq_len(nrow(p))),
+    longitude = p$longitude, latitude = p$latitude, panel = pooled_panel))
+}
+
+bees_all <- bees_all[!duplicated(bees_all[c("panel", "uuid")]), ]
+bees_all$longitude <- as.numeric(bees_all$longitude)
+bees_all$latitude <- as.numeric(bees_all$latitude)
 bees_all <- bees_all[is.finite(bees_all$longitude) & is.finite(bees_all$latitude), ]
 bees_sf <- st_transform(st_as_sf(bees_all, coords = c("longitude", "latitude"), crs = 4326), 5070)
 
@@ -128,11 +144,15 @@ kent <- st_read(file.path(data_dir, "kent_2024.geojson"), quiet = TRUE)
 if ("GEOID" %in% names(kent)) kent <- kent[as.character(kent$GEOID) == "26081", ]
 kent <- st_transform(kent, 5070)
 bees_sf <- st_filter(bees_sf, kent)
+map_panels <- intersect(c("2023", "2024", "2025", pooled_panel), unique(bees_sf$panel))
+bees_sf$panel <- factor(bees_sf$panel, levels = map_panels)
+map_totals <- table(bees_sf$panel)
+map_labels <- setNames(sprintf("%s\n%d reports", map_panels, as.integer(map_totals[map_panels])), map_panels)
 
 ggplot() +
   geom_sf(data = kent, fill = "grey95", colour = "grey40", linewidth = 0.4) +
   geom_sf(data = bees_sf, colour = "darkorange", size = 0.9, alpha = 0.6) +
-  facet_wrap(~year) +
+  facet_wrap(~panel, nrow = 1, labeller = as_labeller(map_labels)) +
   theme_void(base_size = 12) +
   theme(strip.text = element_text(face = "bold", size = 12))
 ```
@@ -149,16 +169,16 @@ Here, we present the relevant initial analytical tests we conducted. Our finding
 ::: {.answer}
 We narrowed the 95-hexagon county grid in four steps (Table 2). First, 36 cells that had at least 30% cover of NLCD 2025 developed classes 21–24 (open space and low, medium, and high intensity). Of these, the largest queen-connected group formed a 33-cell developed core. We then added one ring of neighboring cells from the county grid around the core, giving a 58-cell focal area, which we called **Urban 58**. Finally, to check whether results depend on cells at the edge of the study area, we defined **Interior 30**: cells whose six neighbors all fall within Urban 58, keeping the largest connected group of these. Interior 30 is also the fixed area for the longer 2016–2026 August analysis.
 
-Interior 30 was defined by geometry alone, without reference to report counts or LISA p-values. For each cell in Urban 58, we counted its queen-contiguity neighbors within Urban 58 a single time, without iteratively removing edge cells; cells with at least 6 neighbors became candidates. We kept the largest connected group of candidates, breaking ties by the smallest cell ID, and held this mask fixed across all years. Because selection was geometric, Interior 30 does not match the developed core: some retained cells fall below the 30% developed threshold. In both temporal analyses, the study area formed a single connected component with no isolated cells.
+Interior 30 was defined by geometry alone, without reference to report counts or LISA p-values. For each cell, we checked once against the full Urban 58 area whether all six queen neighbors were inside it. We then kept the largest queen-connected group of qualifying cells, breaking ties by the smallest cell ID, and held this mask fixed across all years. Because selection was geometric, Interior 30 does not match the developed core: some retained cells fall below the 30% developed threshold. In both temporal analyses, the study area formed a single connected component with no isolated cells.
 
 ```{r study-area-table}
 study_area <- data.frame(
   Stage = c("County grid", "Developed candidates", "Developed core", "Urban58", "Interior30"),
   Rule = c("Complete hexagons intersecting the 2024 Kent boundary",
            "NLCD 2025 classes 21–24 cover at least 30% of a cell",
-           "Largest queen-connected group of those candidates",
+           "From the 36 developed candidates, keep the largest group connected by queen contiguity (shared edges or vertices)",
            "Core plus one ring of neighbors in the original county grid",
-           "All six neighbors within Urban58; largest connected group"),
+           "First require all six queen neighbors of each cell to be within Urban58; then keep the largest queen-connected group of the qualifying cells"),
   Cells = c(95, 36, 33, 58, 30))
 report_table(study_area, caption = "Table 2. Study-area selection from the original 6 km grid.",
              col.names = c("Stage", "Selection rule", "Cells"), align = c("l", "l", "r"))
@@ -192,15 +212,25 @@ The 30-cell comparison contained **353 reports** in August 2023–2025 and **619
 ```{r window-comparison}
 pooled <- read.csv(file.path(report_dir, "data", "local_pooled_comparison.csv"), check.names = FALSE)
 pooled <- pooled[match(c("Aug_2023_2025_fresh", "Aug_2016_2026_fresh"), pooled$window), ]
+fresh_annual <- read.csv(file.path(report_dir, "data", "local_annual_counts.csv"), check.names = FALSE)
+window_years <- list(2023:2025, 2016:2026)
+window_labels <- c("2023–2025", "2016–2026")
+county_totals <- vapply(window_years, function(years) {
+  sum(fresh_annual$county_reports[match(years, fresh_annual$year)])
+}, numeric(1))
+significant_cells <- read.csv(file.path(report_dir, "data", "local_significant_cells.csv"), check.names = FALSE)
 window_table <- data.frame(
-  Window = c("2023–2025", "2016–2026"), Reports = pooled$reports,
+  Window = window_labels, County_reports = county_totals, Interior30_reports = pooled$reports,
   Zero = pooled$zero_cells, Raw = pooled$raw_significant_cells,
   BH = pooled$BH_significant_cells,
   Min_raw = sprintf("%.3f", pooled$min_raw_p), Min_BH = sprintf("%.2f", pooled$min_BH_p))
 report_table(window_table,
-  col.names = c("August window", "Reports", "Zero cells", "Raw significant", "BH significant", "Minimum raw p", "Minimum BH p"),
-  caption = "Table 4. Temporal comparison within the same 30 six-kilometre hexagons and the same fresh download. Significance counts refer to cells.")
+  col.names = c("August window", "County reports", "Interior30 reports", "Zero cells",
+                "Raw significant", "BH significant", "Minimum raw p", "Minimum BH p"),
+  caption = "Table 4. County totals before the Interior30 filter and reports retained in the 30 six-kilometre hexagons. Zero and significance counts refer to Interior30 cells. Both windows use the same fresh download.")
 ```
+
+The BH-significant Interior30 cells contained **0 reports** for August 2023–2025, when no cells passed BH correction, and **`r sum(significant_cells$bee_count)` reports** for August 2016–2026, across the three cells listed below.
 
 ```{r significant-cells}
 significant <- read.csv(file.path(report_dir, "data", "local_significant_cells.csv"), check.names = FALSE)
@@ -224,7 +254,104 @@ We compared study extents and then time windows. In the older three-year snapsho
 
 The temporal comparison held the 30-cell geometry fixed. Further scale checks should assess spatial detail and data coverage, rather than maximize significance.
 
-![Fresh three-August and eleven-August results in Interior30. Colored outlines identify cells passing BH adjustment; cell IDs correspond to Table 5. The shared count scale supports comparison of accumulated reports, without standardizing for the number of years or observer effort.](assets/temporal_lisa.png){width=100%}
+```{r interior-ready, include=FALSE}
+interior_ready <- all(file.exists(file.path(here::here(), c(
+  "data/pilot_inputs/kent_urban_focus_58hex.geojson",
+  "outputs/figures/kent_2023_2025/aggressive_filter/filter_mask_audit.csv",
+  "outputs/figures/kent_aug2016_2026/Aug_2023_2025_fresh_LISA.csv",
+  "outputs/figures/kent_aug2016_2026/Aug_2016_2026_fresh_LISA.csv")))) &&
+  requireNamespace("patchwork", quietly = TRUE)
+fig2_cap <- if (interior_ready) {
+  "Figure 2. Interior30 by August window. The left column uses a shared count scale. The right column shows BH-adjusted LISA significance in the same cells. Labels are the cell IDs from Table 5. Counts are pooled reports, with no adjustment for the number of years or for observer effort."
+} else {
+  "Figure 2. Three-August and eleven-August results in Interior30 (second download). Colored outlines identify cells passing BH adjustment; cell IDs correspond to Table 5. The shared count scale supports comparison of accumulated reports, without standardizing for the number of years or observer effort."
+}
+```
+
+```{r interior-temporal-maps, fig.width=9, fig.height=8.5, dpi=150, out.width="100%", fig.cap=fig2_cap}
+analysis_root <- here::here()
+interior_inputs <- c(
+  hexes = file.path(analysis_root, "data/pilot_inputs/kent_urban_focus_58hex.geojson"),
+  mask = file.path(analysis_root, "outputs/figures/kent_2023_2025/aggressive_filter/filter_mask_audit.csv"),
+  short = file.path(analysis_root, "outputs/figures/kent_aug2016_2026/Aug_2023_2025_fresh_LISA.csv"),
+  long = file.path(analysis_root, "outputs/figures/kent_aug2016_2026/Aug_2016_2026_fresh_LISA.csv")
+)
+if (!interior_ready) {
+  # Saved Interior30 results are not on this computer yet: show the saved figure instead.
+  knitr::include_graphics(file.path(report_dir, "assets", "temporal_lisa.png"))
+} else {
+  urban_hexes <- st_transform(st_read(interior_inputs[["hexes"]], quiet = TRUE), 5070)
+  interior_mask <- read.csv(interior_inputs[["mask"]])
+  interior_ids <- interior_mask$cell_id[which(interior_mask$retained_interior)]
+  interior <- urban_hexes[urban_hexes$cell_id %in% interior_ids, "cell_id"]
+  stopifnot(length(interior_ids) == 30L, nrow(interior) == 30L,
+            !anyDuplicated(interior$cell_id))
+
+  make_interior_panel <- function(path, window) {
+    result <- read.csv(path)
+    stopifnot(!anyDuplicated(result$cell_id), setequal(result$cell_id, interior$cell_id),
+              all(is.finite(result$bee_count)), all(result$bee_count >= 0),
+              all(is.finite(result$p_BH)))
+    rows <- match(interior$cell_id, result$cell_id)
+    panel <- interior
+    panel$bee_count <- result$bee_count[rows]
+    panel$bh_significant <- result$p_BH[rows] < 0.05
+    panel$category <- ifelse(panel$bh_significant, result$LISA_BH[rows], "Not significant")
+    panel$window <- window
+    panel
+  }
+
+  panels <- rbind(
+    make_interior_panel(interior_inputs[["short"]], window_labels[1]),
+    make_interior_panel(interior_inputs[["long"]], window_labels[2])
+  )
+  panels$window <- factor(panels$window, levels = window_labels)
+  lisa_fill <- c("High-High" = "#FF0000", "Low-Low" = "#0000FF", "Not significant" = "#E2E4E7")
+  stopifnot(
+    all(panels$category %in% names(lisa_fill)),
+    all(tapply(panels$bee_count, panels$window, sum) == pooled$reports),
+    all(tapply(panels$bh_significant, panels$window, sum) == pooled$BH_significant_cells)
+  )
+  significant_panels <- panels[panels$bh_significant, ]
+  table_cells <- match(significant_cells$cell_id, significant_panels$cell_id)
+  stopifnot(!anyNA(table_cells), nrow(significant_cells) == nrow(significant_panels),
+            all(significant_panels$bee_count[table_cells] == significant_cells$bee_count),
+            all(significant_panels$category[table_cells] == significant_cells$LISA_BH))
+
+  count_labels <- setNames(paste0("August ", window_labels, "\n", pooled$reports, " reports"), window_labels)
+  lisa_labels <- setNames(paste0("August ", window_labels, "\n", pooled$BH_significant_cells,
+                                " BH-significant cells"), window_labels)
+  map_theme <- theme_void(base_size = 12) + theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    strip.text = element_text(face = "bold"),
+    legend.position = "bottom",
+    panel.spacing.y = grid::unit(1.1, "lines")
+  )
+
+  count_map <- ggplot(panels) +
+    geom_sf(aes(fill = bee_count), colour = "grey65", linewidth = 0.25) +
+    scale_fill_gradient(low = "#EDF3ED", high = "#176B3A", trans = "sqrt",
+                        limits = c(0, max(panels$bee_count)), breaks = c(0, 30, 60, 120),
+                        name = "Bee reports") +
+    facet_wrap(~window, ncol = 1, labeller = as_labeller(count_labels)) +
+    coord_sf(datum = NA) +
+    labs(title = "Report counts") +
+    map_theme
+
+  lisa_map <- ggplot(panels) +
+    geom_sf(aes(fill = category), colour = "grey65", linewidth = 0.25) +
+    geom_sf_label(data = significant_panels, aes(label = cell_id), size = 3.6,
+                  fill = "white", colour = "#202020", label.padding = grid::unit(0.13, "lines"),
+                  fun.geometry = st_point_on_surface) +
+    scale_fill_manual(values = lisa_fill, breaks = names(lisa_fill), name = NULL) +
+    facet_wrap(~window, ncol = 1, labeller = as_labeller(lisa_labels)) +
+    coord_sf(datum = NA) +
+    labs(title = "BH-adjusted LISA significance") +
+    map_theme
+
+  patchwork::wrap_plots(count_map, lisa_map, nrow = 1)
+}
+```
 
 :::
 
