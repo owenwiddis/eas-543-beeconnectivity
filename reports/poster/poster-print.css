@@ -1,0 +1,14 @@
+@page {
+  size: 45in 38in; /* width, then height */
+  margin: 0;
+}
+
+@media print {
+  html,
+  body {
+    width: 45in;
+    height: 38in;
+    margin: 0;
+    padding: 0;
+  }
+}

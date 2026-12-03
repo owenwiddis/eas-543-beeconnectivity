@@ -1,0 +1,308 @@
+---
+title: Kent County Bee Reporting Patterns
+author:
+  - name: Owen Widdis
+    affil: 1
+  - name: Minhai Li
+    affil: 1
+  - name: Claire Ye
+    affil: 1
+affiliation:
+  - num: 1
+    address: School for Environment and Sustainability (SEAS), University of Michigan, Ann arbor
+column_numbers: 3
+primary_colour: "#00274C"
+body_textsize: "27pt" 
+reference_textsize: "14pt" 
+logoright_name: ./Figures/BlockM-SEAS.png
+logoleft_name: ./Figures/umich-logo.png
+output: 
+  iheiddown::iheiddown_poster:
+    self_contained: true
+css: poster-print.css
+bibliography: 
+  - packages.bib # See the last chunck to add modify this file
+  - references.bib # Modify this file with the team references. Change name if needed.
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+```{css, echo=FALSE}
+
+.title_container {
+width: 100%;
+height: 11.5%;
+}
+.poster_title h1{
+font-size: 80pt; 
+margin-top:50px;
+}
+
+.poster_title h3{
+font-size: 55pt;
+margin-top:30px;
+}
+
+.poster_title h5{
+font-size: 35pt;
+margin-top:15px;
+}
+
+.poster_body_wrap{
+height: calc(1005-11.5%)
+}
+
+```
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+```
+
+```{r data-packages, include=FALSE, warning=FALSE,message=FALSE}
+
+# Libraries:
+
+xfun::pkg_attach(c("sf","tmap","stars","iheiddown", "kableExtra"),install = TRUE) 
+
+# Data
+
+#load("./Data/poster_data.RData")   #need to add data folder
+
+```
+# Introduction
+
+Use this section to explain and justify your project. Provide key
+concepts and background. Use necessary citations
+
+**How to include citations?** Create or edit a .bib file (e.g.,
+"references.bib") using a text editor and the BibTeX format—see
+bibtex-format.pdf for details. Citation managers like *Zotero* can
+export your references as BibTeX files. Alternatively, you can use
+[Scribb](https://www.scribbr.com/), to build and export citations in
+BibLaTeX format. Remember to update the .bib file name in your YAML
+header.
+
+*How to create a cross-reference?* The file *bib* must contain the
+bibliographic entries in BibTex format (see example below). Each entry
+(or citation) must have an individual *key* or ID. In the example
+bellow, the key is *Osullivan*. You can use the dafault key or modify it
+with a text editor.
+
+`@Book{OSullivan, title = {Geographic Information Analysis}, author = {David O'Sullivan and David J. Unwin}, publisher = {John Wiley & Sons}, address = {Hoboken, New Jersey}, year = {2010}, note = {ISBN 9780470288573}, }`
+
+To add a citation into the text, type the citation-key between square
+parentheses e.g. `'[@key]'`. A key consist of the symbol \@ followed by
+the citation unique id. Citation "styles":
+
+- Citation with parenthesis at the end of a paragraph or sentence. For
+  example, *... this is the end of my sentence*
+  `'[@Sullivan]'`:[@OSullivan]
+- Citation with parenthesis with page numbers at the end of a paragraph
+  or sentence. For example, *... this is the end of my sentence*
+  `'[see @Sullivan, p, 25]'`: [see @OSullivan, p , 25]
+- Multiple authors, add a semicolon between keys
+  `'[@Sullivan, @rmarkdown2020]'`: [@OSullivan; @rmarkdown2020]
+- In-text citations, add the [key] `'@Sullivan'`(without the square
+  brackets): @OSullivan
+- Adding only the year. Add a minus symbol in front of the
+  key`'[-@Sullivan]'`: O'Sullivan and Unwin [-@OSullivan].
+
+## Objectives & Hypothesis
+
+Include the research objectives. For example, the objectives of today's
+class is to learn how to create a research poster in R with the package
+`{iheiddown}` [@R-iheiddown].
+
+# Methods
+
+Describe the study area, methods, data sources, and key assumptions. Try
+to include software and packages used (or at least the most relevant for
+the analysis). Citing a package is similar to citing a book or journal,
+just use the respective citation key. For example,
+Fig.\@ref(fig:studyarea) was created with the package tmap [@tmap2018].
+Aside from text, you can also include tables, diagrams, and figures in
+this section.
+
+#```{r studyarea,  fig.width=10.85, fig.align='center', fig.cap="Vegetation change patterns highlighted through RGB change detection of NDVI image composites from 2000, 2013, and 2019."}
+
+# Defining map components:
+
+credits <- (
+  "Sources:
+  NDVI: 
+  * Landsat ETM+, (Path 21/Row 28, Date: 2000/07/24)
+  * Landsat OLI, (Path 21/Row 28, Date: 2013/07/20)
+  * Landsat OLI, (Path 21/Row 28, Date: 2019/07/21)
+  Projection System: UTM, Zone 16.
+  Datum: NAD83.
+  Author: S. Cordero
+  Date: October, 2025."
+)
+
+title.m <- "UMBS Vegetation Change Patterns"
+
+ tm_shape(NDVI3Y_umbs, 
+          units= "km",
+          bbox=new_bb) + 
+  tm_rgb() +
+     tm_compass(type = "arrow",
+             text.size = 0.85,
+             position = c( c(0.87, 0.30))) +
+     tm_scalebar(breaks = c(0,1),
+                 allow_clipping = TRUE,
+                 text.size = 0.65,
+                 position = c(0.85, 0.15)) +
+     tm_credits(text=credits,
+             size=0.5,
+             position = c("left","bottom")) +
+     tm_title_in(text = title.m,
+                  size = 1.8,
+                  position=tm_pos_out("center", "top")
+                  ) +
+     tm_layout(main.title.fontface = "bold",
+            main.title.position = "center",
+            frame.lwd = 2)
+
+
+```
+
+**Note:** To include figures created outside R, save them as
+high-resolution **.png** files and save it within a folder. Insert them
+using knitr::include_graphics('path/to/image.png') in a chunk, see
+Fig\@ref(fig:pgn). The image settings can be adjusted in chunk
+properties, see [this
+guide](https://bookdown.org/yihui/rmarkdown-cookbook/figure-size.html)
+for more details.
+
+```{r pgn, fig.cap= "Adding an PNG image to the poster. This method could be useful for flowchats",  warning=FALSE, out.width = "75%", fig.align = "center"}
+
+knitr::include_graphics('Figures/flowchart.png')
+
+```
+
+# Results
+
+The results section comprises text, tables, figures, and relevant maps.
+**Remember to add captions to your figures/maps**. Use the captions to
+provide relevant information, telling your reader about the figure's
+meaning or significance.
+
+### Code chunks
+
+A difference between your poster and your lab reports is that you will
+have to define the number of chunks and their properties. *How to add
+and configure code chunks?* Go to the Code menu and select *Insert
+Chunk.* Customize the chunk properties according to the element needs.
+Chunk properties are defined within "{}" parenthesis. For example, you
+might like to hide the chuck that calls your packages and data:
+
+`{r data-packages, include=FALSE, warning=FALSE, message=FALSE}`
+
+- Use *echo=FALSE,* if you like to hide the code but show results (e.g.,
+  but note that in this template, this is set by default).
+
+- Use *include=FALSE*, to prevent code and results to appear.
+
+- The options *warning=FALSE, message=FALSE,* do not print warnings and
+  messages (e.g., *Warning message:* *package 'sf' was built under R
+  version 4.1.1)*
+
+For each chunk, provide **a unique label**. Chunk labels are important
+for cross-reference tables and figures.
+
+- For tables type `\@ref(tab:mytable)`, in where *mytable* is the chunk
+  label.
+- For figures type `\@ref(fig:standard-plot)`, in where *standard-plot*
+  is the chunk label.
+- Other figure chunk options:
+  - To add captions, use *fig.cap="type the caption"*
+  - Employ *fig.align=* to align the figure 'center','left', 'right'
+  - To modify a figure size, use *fig.dim=*, *fig.height=* or
+    *fig.width=* to define the dimensions of your image.
+    - Other options that help you modify the size of your image include:
+
+    - *out.width='n%'*, in where n is a number. Also
+      [check](https://rmarkdown.rstudio.com/lesson-3.html) for more
+      options (e.g., *warning=FALSE*,*message=FALSE*)
+
+Review the configurations given to the different chunks used to craeate
+Table \@ref(tab:table1), Fig. \@ref(fig:studyarea) and Fig.
+\@ref(fig:pgn).
+
+Remember, you might need to try different size configurations to find
+the ideal one for your poster. Consider using multiplots or arranging
+multiple maps into a single layout to maximize the space of the results
+section. Remember that you have a collection of different examples used
+in class (e.g., Exercises 1, Lab 1, and Lab 6) in which you combined
+different elements into one.
+
+#```{r table1, cache=FALSE}
+
+tab <- knitr::kable(mcdes, 
+             col.names=c("Cluster", "Change pattern", "Description"),
+             align = c("l","c","l"),
+             caption="Land cover change patterns identified with 
+             the *mclust* clustering algorithm")
+
+kable_styling(tab, "striped", position = "left", font_size = 7)
+```
+
+# Conclusions
+
+Indicate your main conclusions. Use this section to talk about your
+results, their implications, and the relevant or unexpected findings.
+Include arguments that connect your results with previous studies
+(agreement or disagreement). Remember to link your findings with your
+research question and hypothesis. When relevant, use proper citations
+and/or cross-tabulate elements in your poster.
+
+# Limitations & Future Research
+
+Use this section to briefly describe limitations (e.g., data scale, MAUP
+etc.) and address how future research could improve your current
+findings.
+
+*How to print your posted as a PDF file?* This file will be knitted as
+an HTML. Open the file with your browser and save it as a PDF. Further
+instructions will be provided
+
+*Note 1*: that you do not need to add anything after *References-label*
+It will be self populate the references.
+
+*Some Final Considerations*
+
+- Create a new project to work in your poster. You can copy this RMD
+  file and adjusted as need it.
+  - However if you like to start with a fresh template. Install the
+    package iheiddown[@R-iheiddown]. Close RStudio. Reopen RStudio and
+    create a new project. Then go to File/New File/ R Markdown.
+    - From the new window, click on the option \*From Template\*.
+      - The Template pane (right), will list the different options.
+        - Select Poster {iheiddown}, this format or Betterport Poster
+          {iheiddown}, a vertical option.
+        - Use the YMAL and css options to customize the colors, font and
+          other attributes.
+- Keep it organize it. E.g., create sub-folders in project directory to
+  keep information organized (e.g., a **Data** folder or **Figures**
+  folder (for logos or other PGN figures you like to include).
+- Create **.RData** file(s) with necessary inputs. Do not run analysis
+  within this RMD file.
+- The embedded code *css* (atop) describe the changes I made to
+  customize the format of the original template. I did not include it on
+  a separate file to give you the option of easily customize it if
+  needed (e.g, change the title size).
+
+# Acknowledgements
+
+*This section is optional.* Many thanks to the *Geneva Graduate
+Institute* to preserve some of the awesome `{posterdown}` templates in
+their package `{iheiddown}` From their original text *"...This poster,
+alongside their `#betterposter` versions, allow students and researchers
+to create IHEID-themed posters easily within R. The remaining part of
+this template allows you to get familiar with its layout...*
+
+# References
+
+
+
