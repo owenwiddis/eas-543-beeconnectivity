@@ -1,0 +1,334 @@
+---
+title: "Kent County Bee Counts: Annual LISA, August 2023–2025"
+author: "Claire Ye, Minhai Li, Owen Widdis"
+date: "`r Sys.Date()`"
+output: pdf_document
+editor_options:
+  markdown:
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+## Libraries and data
+
+```{r packages, echo=FALSE}
+xfun::pkg_attach(c("sf", "dplyr", "tidyr", "ggplot2", "spdep", "kableExtra", "here"),
+                 install = TRUE)
+```
+
+This is step 2 of the pipeline. It repeats the step 1 analysis for
+August 2023, 2024 and 2025 on the **same** 6 km hexagons, so the years
+can be compared cell by cell. It runs LISA twice for each year: once for
+the whole county (95 cells) and once for the fixed Urban 58 study area.
+
+Counts are iNaturalist **reports**, not bee abundance.
+
+```{r parameters}
+years     <- 2023:2025
+hex_width <- 6000   # hexagon width in meters
+nsim      <- 999    # permutations for LISA
+
+data_dir <- here("data", "pilot_inputs")
+out_dir  <- here("outputs", "figures", "kent_2023_2025")
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+```
+
+#### Data
+
+All files are in `data/pilot_inputs/` (not on GitHub):
+
+- **kent_bees_2023_08.csv**, **kent_bees_2024_08.csv**,
+  **kent_bees_2025_08.csv**: August records of the three species in Kent
+  County, made by `python/download_kent_bees_2023_2024.py`
+- **kent_2024.geojson**: Kent County boundary
+- **kent_urban_focus_58hex_ids.csv**: the 58 cell IDs of the Urban 58
+  study area
+
+```{r data}
+# Read one year, remove duplicates, and keep valid August records
+read_year <- function(yr) {
+  read.csv(file.path(data_dir, sprintf("kent_bees_%d_08.csv", yr))) %>%
+    filter(!is.na(uuid), uuid != "") %>%
+    distinct(uuid, .keep_all = TRUE) %>%
+    mutate(date      = as.Date(substr(gsub("/", "-", observed_on), 1, 10), format = "%Y-%m-%d"),
+           longitude = as.numeric(longitude),
+           latitude  = as.numeric(latitude)) %>%
+    filter(format(date, "%Y") == as.character(yr),
+           format(date, "%m") == "08",
+           is.finite(longitude), is.finite(latitude))
+}
+
+kent <- st_read(file.path(data_dir, "kent_2024.geojson"), quiet = TRUE) %>%
+  filter(as.character(GEOID) == "26081") %>%
+  st_make_valid() %>%
+  st_transform(5070) %>%
+  summarise(name = "Kent County")
+
+# Convert each year's records to points inside Kent
+points_by_year <- lapply(years, function(yr) {
+  read_year(yr) %>%
+    st_as_sf(coords = c("longitude", "latitude"), crs = 4326) %>%
+    st_transform(5070) %>%
+    st_filter(kent)
+})
+names(points_by_year) <- years
+```
+
+```{r T1, echo=FALSE}
+bind_rows(lapply(names(points_by_year), function(yr) {
+  points_by_year[[yr]] %>% st_drop_geometry() %>% count(species) %>% mutate(Year = yr)
+})) %>%
+  pivot_wider(names_from = species, values_from = n, values_fill = 0) %>%
+  mutate(Total = rowSums(across(-Year))) %>%
+  kableExtra::kable(caption = "August bee records inside Kent County by year and species")
+```
+
+Notes:
+
+## One grid for all three years
+
+The grid and the neighbor structure are built once, so every year uses
+exactly the same 95 cells.
+
+```{r grid}
+# Step 1. 6 km hexagons that touch the county
+hex_all <- st_make_grid(kent, cellsize = hex_width, square = FALSE) %>%
+  st_sf(geometry = .) %>%
+  filter(lengths(st_intersects(., kent)) > 0) %>%
+  mutate(cell_id = row_number()) %>%
+  select(cell_id)
+
+# Step 2. Count each year's records per cell (each record goes to one cell)
+count_cells <- function(pts) {
+  cell <- sapply(st_intersects(pts, hex_all), function(i) i[1])
+  tabulate(cell, nbins = nrow(hex_all))
+}
+counts_by_year <- lapply(points_by_year, count_cells)
+
+sapply(counts_by_year, sum)   # should be 95, 116, 208
+```
+
+As a check, the 2025 counts should match the step 1 output cell for
+cell.
+
+```{r check-2025}
+pilot <- read.csv(here("outputs", "figures", "kent_2025_08", "Kent_hex_6km_counts.csv"))
+all(pilot$bee_count == counts_by_year[["2025"]])
+```
+
+Notes:
+
+## Urban 58 study area
+
+Urban 58 was selected separately with NLCD 2025 land cover: cells with at
+least 30% developed land (classes 21–24), the largest connected group of
+those (33 cells), plus one ring of neighbors (58 cells). Because the
+choice was partly informed by where records are, LISA results for Urban
+58 are exploratory. The cell IDs are fixed, so every year and every
+teammate uses the same area.
+
+```{r urban58}
+focus_ids <- read.csv(file.path(data_dir, "kent_urban_focus_58hex_ids.csv"))$cell_id
+focus_idx <- which(hex_all$cell_id %in% focus_ids)
+focus_hex <- hex_all[focus_idx, ]
+
+n.comp.nb(poly2nb(focus_hex, queen = TRUE))$nc   # 1 = one connected area
+
+# Dissolved outline of Urban 58, clipped to the county (also saved for GIS)
+focus_area <- st_sf(area_name = "Kent urban core + one ring (exploratory)",
+                    selected_hexes = length(focus_idx),
+                    developed_threshold_percent = 30,
+                    geometry = suppressWarnings(st_intersection(st_union(focus_hex), st_geometry(kent))))
+st_write(st_transform(focus_area, 4326), file.path(data_dir, "kent_urban_focus_area.geojson"),
+         delete_dsn = TRUE, quiet = TRUE)
+write.csv(data.frame(cell_id = hex_all$cell_id, in_urban_focus = hex_all$cell_id %in% focus_ids),
+          file.path(out_dir, "urban_focus_58hex_mask.csv"), row.names = FALSE)
+```
+
+```{r summary-tables}
+summary_table <- data.frame(
+  year              = years,
+  observed_reports  = sapply(counts_by_year, sum),
+  hex_cells         = nrow(hex_all),
+  zero_cells        = sapply(counts_by_year, function(v) sum(v == 0)),
+  max_cell_count    = sapply(counts_by_year, max),
+  average_all_cells = sapply(counts_by_year, mean),
+  nonzero_cells     = sapply(counts_by_year, function(v) sum(v > 0)),
+  urban_focus_reports       = sapply(counts_by_year, function(v) sum(v[focus_idx])),
+  urban_focus_nonzero_cells = sapply(counts_by_year, function(v) sum(v[focus_idx] > 0)))
+write.csv(summary_table, file.path(out_dir, "year_summary.csv"), row.names = FALSE)
+
+# Counts for every cell and year, plus year-to-year change
+per_hex <- data.frame(cell_id = hex_all$cell_id,
+                      in_urban_focus = hex_all$cell_id %in% focus_ids,
+                      count_2023 = counts_by_year[["2023"]],
+                      count_2024 = counts_by_year[["2024"]],
+                      count_2025 = counts_by_year[["2025"]]) %>%
+  mutate(delta_2024_minus_2023 = count_2024 - count_2023,
+         delta_2025_minus_2024 = count_2025 - count_2024)
+write.csv(per_hex, file.path(out_dir, "per_hex_counts_and_changes.csv"), row.names = FALSE)
+```
+
+```{r T2, echo=FALSE}
+summary_table %>%
+  select(year, observed_reports, zero_cells, max_cell_count, urban_focus_reports, urban_focus_nonzero_cells) %>%
+  kableExtra::kable(digits = 2,
+    col.names = c("Year", "County records", "County zero cells", "Max per cell",
+                  "Urban 58 records", "Urban 58 cells with records"),
+    caption = "August records per year, whole county (95 cells) and Urban 58")
+```
+
+Notes:
+
+## Local Moran's I for each year
+
+`calc_lisa()` runs the same LISA as step 1: queen neighbors,
+row-standardized weights, 999 permutations, and Benjamini–Hochberg (BH)
+adjusted p-values. A cell is labeled only when its adjusted p < 0.05.
+
+```{r lisa-function}
+calc_lisa <- function(grid, x, yr, label) {
+  # Step 1. Neighbors and weights
+  nb <- poly2nb(grid, queen = TRUE)
+  w  <- nb2listw(nb, style = "W", zero.policy = TRUE)
+
+  # Step 2. Local Moran's I with permutation p-values
+  set.seed(2026)
+  lisa <- localmoran_perm(x, w, nsim = nsim, zero.policy = TRUE,
+                          alternative = "two.sided", iseed = 2026)
+
+  # Step 3. Adjust p-values and label quadrants
+  z     <- x - mean(x)
+  lag_z <- lag.listw(w, z, zero.policy = TRUE)
+  grid %>%
+    mutate(bee_count = x,
+           local_I = lisa[, "Ii"],
+           p_perm  = lisa[, "Pr(z != E(Ii)) Sim"],
+           p_BH    = p.adjust(p_perm, method = "BH"),
+           LISA = case_when(p_BH >= 0.05      ~ "Not significant",
+                            z > 0 & lag_z > 0 ~ "High-High",
+                            z < 0 & lag_z < 0 ~ "Low-Low",
+                            z > 0 & lag_z < 0 ~ "High-Low",
+                            z < 0 & lag_z > 0 ~ "Low-High",
+                            TRUE ~ "Not significant"),
+           year = yr,
+           analysis = label)
+}
+
+lisa_colors <- c("High-High" = "#b3474b", "Low-Low" = "#4676a8", "High-Low" = "#d69a59",
+                 "Low-High" = "#7caf93", "Not significant" = "#e0e3e3")
+
+# Map helpers: clip cells to an outline for display
+clip_to <- function(data, outline) suppressWarnings(st_intersection(data, st_geometry(outline)))
+
+lisa_map <- function(result, outline, title_text) {
+  ggplot() +
+    geom_sf(data = clip_to(result, outline) %>% mutate(LISA = factor(LISA, levels = names(lisa_colors))),
+            aes(fill = LISA), color = "white", linewidth = 0.3) +
+    geom_sf(data = outline, fill = NA, color = "#263f4c", linewidth = 0.6) +
+    scale_fill_manual(values = lisa_colors, drop = FALSE, name = "Local Moran") +
+    ggtitle(title_text) +
+    theme_void()
+}
+
+count_map <- function(grid, outline, title_text, max_count) {
+  ggplot() +
+    geom_sf(data = grid, aes(fill = bee_count), color = "white", linewidth = 0.25) +
+    geom_sf(data = outline, fill = NA, color = "#263f4c", linewidth = 0.6) +
+    scale_fill_gradient(low = "#ecf2eb", high = "#24734f", limits = c(0, max_count), name = "Reports") +
+    ggtitle(title_text) +
+    theme_void()
+}
+```
+
+```{r lisa-loop}
+lisa_county <- list()
+lisa_urban  <- list()
+max_count   <- max(unlist(counts_by_year))   # same color scale for every year
+
+for (yr in as.character(years)) {
+  v <- counts_by_year[[yr]]
+
+  # Whole county (95 cells)
+  lisa_county[[yr]] <- calc_lisa(hex_all, v, as.integer(yr), "full_county")
+  # Urban 58 (same 58 cells every year, zeros kept)
+  lisa_urban[[yr]] <- calc_lisa(focus_hex, v[focus_idx], as.integer(yr), "urban_focus_58hex_exploratory")
+
+  # Save tables and maps
+  write.csv(st_drop_geometry(lisa_county[[yr]]),
+            file.path(out_dir, sprintf("Kent_6km_full_county_LISA_%s.csv", yr)), row.names = FALSE)
+  write.csv(st_drop_geometry(lisa_urban[[yr]]),
+            file.path(out_dir, sprintf("Kent_6km_urban_focus_58hex_LISA_%s.csv", yr)), row.names = FALSE)
+
+  ggsave(file.path(out_dir, sprintf("Kent_6km_full_county_LISA_%s.png", yr)),
+         lisa_map(lisa_county[[yr]], kent, paste("Kent County LISA, August", yr)),
+         width = 9, height = 7.5, dpi = 240, bg = "white")
+  ggsave(file.path(out_dir, sprintf("Kent_6km_urban_focus_58hex_LISA_%s.png", yr)),
+         lisa_map(lisa_urban[[yr]], focus_area, paste("Urban 58 LISA, August", yr)),
+         width = 9, height = 7.5, dpi = 240, bg = "white")
+  ggsave(file.path(out_dir, sprintf("Kent_6km_counts_%s.png", yr)),
+         count_map(clip_to(mutate(hex_all, bee_count = v), kent), kent,
+                   paste("Kent bee reports, August", yr), max_count),
+         width = 9, height = 7.5, dpi = 240, bg = "white")
+  ggsave(file.path(out_dir, sprintf("Kent_6km_urban_focus_counts_%s.png", yr)),
+         count_map(mutate(focus_hex, bee_count = v[focus_idx]), focus_area,
+                   paste("Urban 58 bee reports, August", yr), max_count),
+         width = 9, height = 7.5, dpi = 240, bg = "white")
+}
+
+# Which cells were High-High in each year
+hh <- data.frame(cell_id = hex_all$cell_id,
+                 HH_2023 = lisa_county[["2023"]]$LISA == "High-High",
+                 HH_2024 = lisa_county[["2024"]]$LISA == "High-High",
+                 HH_2025 = lisa_county[["2025"]]$LISA == "High-High")
+write.csv(hh, file.path(out_dir, "high_high_by_year.csv"), row.names = FALSE)
+
+hh_focus <- data.frame(cell_id = focus_hex$cell_id,
+                       HH_2023 = lisa_urban[["2023"]]$LISA == "High-High",
+                       HH_2024 = lisa_urban[["2024"]]$LISA == "High-High",
+                       HH_2025 = lisa_urban[["2025"]]$LISA == "High-High")
+write.csv(hh_focus, file.path(out_dir, "urban_focus_high_high_by_year.csv"), row.names = FALSE)
+```
+
+```{r T3, echo=FALSE}
+bind_rows(lapply(c(lisa_county, lisa_urban), st_drop_geometry)) %>%
+  mutate(Area = ifelse(analysis == "full_county", "County (95)", "Urban 58")) %>%
+  count(Area, year, LISA) %>%
+  pivot_wider(names_from = LISA, values_from = n, values_fill = 0) %>%
+  kableExtra::kable(caption = "LISA categories by year and study area (BH-adjusted p < 0.05)")
+```
+
+Notes:
+
+```{r countmaps, echo=FALSE, fig.width=10, fig.height=4, fig.cap="August bee reports per 6 km hexagon in 2023, 2024 and 2025, on the same color scale."}
+bind_rows(lapply(as.character(years), function(yr)
+  clip_to(mutate(hex_all, bee_count = counts_by_year[[yr]], year = yr), kent))) %>%
+  ggplot() +
+  geom_sf(aes(fill = bee_count), color = "white", linewidth = 0.2) +
+  scale_fill_gradient(low = "#ecf2eb", high = "#24734f", name = "Reports") +
+  facet_wrap(~year) +
+  theme_void()
+```
+
+```{r lisamaps, echo=FALSE, fig.width=10, fig.height=4, fig.cap=sprintf("County-wide LISA for each August (999 permutations, BH-adjusted p < 0.05). High-High cells: %s.", paste(sapply(lisa_county, function(d) sum(d$LISA == 'High-High')), collapse = ', '))}
+bind_rows(lapply(lisa_county, function(d) clip_to(d, kent))) %>%
+  mutate(LISA = factor(LISA, levels = names(lisa_colors))) %>%
+  ggplot() +
+  geom_sf(aes(fill = LISA), color = "white", linewidth = 0.2) +
+  scale_fill_manual(values = lisa_colors, drop = FALSE, name = "Local Moran") +
+  facet_wrap(~year) +
+  theme_void()
+```
+
+## Interpretation
+
+*How do the High–High cells change from 2023 to 2025?*
+
+*Do the Urban 58 results agree with the county-wide results?*
+
+```{r checking R version}
+R.version.string
+```

@@ -17,17 +17,17 @@ not bee abundance; a zero means no report, not absence.
 python/
   download_kent_bees_2023_2024.py   Download and clip August 2023–2025 records; --zip-only packages team inputs
 R/pilots/
-  Kent_BeeCount_Grid_LISA.R          Step 1: August 2025 single-year baseline (95 cells; 4/6/8 km checks)
-  Kent_BeeCount_LISA_2023_2025.R     Step 2: annual LISA 2023–2025, full county + Urban 58
-  Kent_Urban58_Pooled_LISA.R         Step 3: pooled August 2023–2025 LISA in Urban 58
-  (TODO) Interior 30 mask and August 2016–2026 download + pooled LISA scripts
+  Kent_Bee_Analysis.Rmd              Main analysis: grid, 2025 baseline, annual and pooled LISA,
+                                     global Moran's I, density maps (first download, 2023–2025)
+  Kent_Observer_Check.Rmd            Re-downloads Aug 2016–2026 with observers; tests whether
+                                     cell 38 is driven by a few people
 reports/kent_report/
   Kent_Report.Rmd                    The report
   Build_Kent_Report.R                Collects saved outputs into assets/ and data/, then knits
   report.css                         Report styling
   assets/  data/                     Figures and summary tables the report reads
 docs/                                Run notes for each analysis step
-outputs/figures/                     Figures and tables written by the R scripts
+outputs/figures/                     Figures and tables from the analysis files (kent_aug2016_2026/ is from Minhai's 2016–2026 run)
 data/pilot_inputs/                   Local input data only (ignored by Git, see below)
 ```
 
@@ -46,19 +46,15 @@ kent_urban_focus_58hex.geojson
 kent_urban_focus_58hex_ids.csv
 ```
 
-Step 1 also needs the three species exports (`Apis_mellifera.csv`, `Bombus_impatiens.csv`,
-`Xylocopa_virginica.csv`). You can skip it: its output, `outputs/figures/kent_2025_08/`, is already
-in the repository and is all Step 2 needs.
+The statewide species exports (`Apis_mellifera.csv` etc.) are no longer needed.
 
 ## How to run
 
-Open the repository as an RStudio project so the working directory is the repository root, then:
+Open the repository as an RStudio project, then knit:
 
-```r
-source("R/pilots/Kent_BeeCount_Grid_LISA.R")       # step 1 (optional, see above)
-source("R/pilots/Kent_BeeCount_LISA_2023_2025.R")  # step 2
-source("R/pilots/Kent_Urban58_Pooled_LISA.R")      # step 3
-```
+1. `R/pilots/Kent_Bee_Analysis.Rmd`: writes `outputs/figures/kent_2025_08/`, `kent_2023_2025/` and
+   `global_moran/`, plus the global Moran table and density maps the report uses
+2. `R/pilots/Kent_Observer_Check.Rmd` (optional): downloads from iNaturalist the first time
 
 Build the report from saved results (no downloads or statistical reruns):
 
@@ -71,6 +67,6 @@ This writes `reports/kent_report/Kent_Report.html`. Rendered HTML is not committ
 ## Conventions
 
 - Work on your own branch and open a pull request into `main`.
-- Commit code, small summary tables and figures. Never commit observation CSVs, NLCD rasters or shapefiles.
+- Commit code, small summary tables and figures (not the knitted PDFs of the analysis files). Never commit observation CSVs, NLCD rasters or shapefiles.
 - `Build_Kent_Report.R` checks the saved results against the numbers in the report. If a rerun changes
   any number, update the report text and those checks together.

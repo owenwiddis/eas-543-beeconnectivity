@@ -1,0 +1,148 @@
+---
+title: "Kent County Bee Counts: Global Moran's I"
+author: "Owen Widdis"
+date: "`r Sys.Date()`"
+output: pdf_document
+editor_options:
+  markdown:
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+## Libraries and data
+
+```{r packages, echo=FALSE}
+xfun::pkg_attach(c("sf", "dplyr", "spdep", "kableExtra", "here"), install = TRUE)
+```
+
+Global Moran's I asks whether similar counts cluster *anywhere* in a
+study area. LISA (steps 1–3) then asks *where*. We test every map that
+has a LISA in the report, using the same grid, study areas and queen
+weights, so the two tests line up.
+
+```{r parameters}
+nsim <- 999
+data_dir <- here("data", "pilot_inputs")
+out_dir  <- here("outputs", "figures", "global_moran")
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+```
+
+#### Data
+
+Same inputs as step 2: the three annual CSVs, the county boundary, and
+the Urban 58 cell IDs (all in `data/pilot_inputs/`).
+
+```{r data}
+kent <- st_read(file.path(data_dir, "kent_2024.geojson"), quiet = TRUE) %>%
+  filter(as.character(GEOID) == "26081") %>%
+  st_make_valid() %>%
+  st_transform(5070) %>%
+  summarise(name = "Kent County")
+
+hex_all <- st_make_grid(kent, cellsize = 6000, square = FALSE) %>%
+  st_sf(geometry = .) %>%
+  filter(lengths(st_intersects(., kent)) > 0) %>%
+  mutate(cell_id = row_number()) %>%
+  select(cell_id)
+
+# Counts per cell for one year (same rules as step 2)
+count_year <- function(yr) {
+  pts <- read.csv(file.path(data_dir, sprintf("kent_bees_%d_08.csv", yr))) %>%
+    filter(!is.na(uuid), uuid != "") %>%
+    distinct(uuid, .keep_all = TRUE) %>%
+    mutate(date      = as.Date(substr(gsub("/", "-", observed_on), 1, 10), format = "%Y-%m-%d"),
+           longitude = as.numeric(longitude),
+           latitude  = as.numeric(latitude)) %>%
+    filter(format(date, "%Y") == as.character(yr), format(date, "%m") == "08",
+           is.finite(longitude), is.finite(latitude)) %>%
+    st_as_sf(coords = c("longitude", "latitude"), crs = 4326) %>%
+    st_transform(5070) %>%
+    st_filter(kent)
+  tabulate(sapply(st_intersects(pts, hex_all), function(i) i[1]), nbins = nrow(hex_all))
+}
+
+annual <- lapply(2023:2025, count_year)
+names(annual) <- 2023:2025
+pooled <- Reduce(`+`, annual)
+
+sapply(annual, sum)   # should be 95, 116, 208
+```
+
+Notes:
+
+## Study areas
+
+Urban 58 comes from the fixed cell-ID list. Interior 30 is made from
+geometry only: Urban 58 cells whose six neighbors are all in Urban 58,
+keeping the largest connected group (ties go to the group with the
+smallest cell ID).
+
+```{r areas}
+urban_ids <- read.csv(file.path(data_dir, "kent_urban_focus_58hex_ids.csv"))$cell_id
+urban_idx <- which(hex_all$cell_id %in% urban_ids)
+
+# Interior 30
+urban_nb <- poly2nb(hex_all[urban_idx, ], queen = TRUE)
+cand  <- which(card(urban_nb) == 6)
+comp  <- n.comp.nb(subset.nb(urban_nb, seq_along(urban_idx) %in% cand))$comp.id
+sizes <- table(comp)
+best  <- as.integer(names(sizes)[sizes == max(sizes)])
+best  <- best[which.min(sapply(best, function(k) min(hex_all$cell_id[urban_idx[cand[comp == k]]])))]
+interior_idx <- sort(urban_idx[cand[comp == best]])
+
+areas <- list(County = seq_len(nrow(hex_all)), Urban58 = urban_idx, Interior30 = interior_idx)
+sapply(areas, length)   # 95, 58, 30
+```
+
+Notes:
+
+## Global Moran's I
+
+`moran.mc()` compares the observed I with 999 random rearrangements of
+the counts. The test is one-sided, because we are looking for positive
+autocorrelation (clustering). With 999 permutations the smallest
+possible p-value is 0.001.
+
+```{r moran}
+global_moran <- function(counts, idx, area, window) {
+  x  <- counts[idx]
+  w  <- nb2listw(poly2nb(hex_all[idx, ], queen = TRUE), style = "W", zero.policy = TRUE)
+  set.seed(2026)
+  mc <- moran.mc(x, w, nsim = nsim, zero.policy = TRUE, alternative = "greater")
+  data.frame(snapshot = "first download", area = area, window = window,
+             n_cells = length(x), reports = sum(x), zero_cells = sum(x == 0),
+             moran_I = round(unname(mc$statistic), 4),
+             expected_I = round(-1 / (length(x) - 1), 4),
+             p_value = mc$p.value, nsim = nsim)
+}
+
+results <- bind_rows(
+  lapply(names(annual), function(yr) bind_rows(
+    global_moran(annual[[yr]], areas$County,  "County",  yr),
+    global_moran(annual[[yr]], areas$Urban58, "Urban58", yr))),
+  global_moran(pooled, areas$Urban58,    "Urban58",    "2023-2025"),
+  global_moran(pooled, areas$Interior30, "Interior30", "2023-2025"))
+
+write.csv(results, file.path(out_dir, "global_moran_summary.csv"), row.names = FALSE)
+write.csv(results, here("reports", "kent_report", "data", "local_global_moran.csv"), row.names = FALSE)
+```
+
+```{r T1, echo=FALSE}
+results %>%
+  select(area, window, n_cells, reports, moran_I, expected_I, p_value) %>%
+  kableExtra::kable(digits = 3,
+    col.names = c("Study area", "August window", "Cells", "Reports", "Moran's I", "Expected I", "p"),
+    caption = "Global Moran's I for each map with a LISA (999 permutations, one-sided)")
+```
+
+## Interpretation
+
+*Are counts clustered in every year? Which year has the strongest
+clustering, and why might 2024 be weak?*
+
+```{r checking R version}
+R.version.string
+```

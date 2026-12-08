@@ -9,7 +9,7 @@ author:
     affil: 1
 affiliation:
   - num: 1
-    address: School for Environment and Sustainability (SEAS), University of Michigan, Ann arbor
+    address: School for Environment and Sustainability (SEAS), University of Michigan, Ann Arbor
 column_numbers: 3
 primary_colour: "#00274C"
 body_textsize: "27pt" 

@@ -1,0 +1,128 @@
+---
+title: "Kent County Bee Counts: Density Maps"
+author: "Owen Widdis"
+date: "`r Sys.Date()`"
+output: pdf_document
+editor_options:
+  markdown:
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+## Libraries and data
+
+```{r packages, echo=FALSE}
+xfun::pkg_attach(c("sf", "dplyr", "ggplot2", "here"), install = TRUE)
+```
+
+Raw counts make edge hexagons look emptier than they are, because part
+of each edge cell lies outside Kent County. Here we divide each cell's
+count by the area of the cell **inside** the county, giving records per
+km². These maps are descriptive only; nothing else depends on them.
+
+```{r parameters}
+data_dir  <- here("data", "pilot_inputs")
+asset_dir <- here("reports", "kent_report", "assets")
+```
+
+#### Data
+
+Same inputs as step 2 (annual CSVs, county boundary, Urban 58 cell IDs).
+
+```{r data}
+kent <- st_read(file.path(data_dir, "kent_2024.geojson"), quiet = TRUE) %>%
+  filter(as.character(GEOID) == "26081") %>%
+  st_make_valid() %>%
+  st_transform(5070) %>%
+  summarise(name = "Kent County")
+
+hex <- st_make_grid(kent, cellsize = 6000, square = FALSE) %>%
+  st_sf(geometry = .) %>%
+  filter(lengths(st_intersects(., kent)) > 0) %>%
+  mutate(cell_id = row_number()) %>%
+  select(cell_id)
+
+# Cells clipped to the county, with the area inside Kent in km2
+clipped <- suppressWarnings(st_intersection(hex, st_geometry(kent))) %>%
+  mutate(area_km2 = as.numeric(st_area(.)) / 1e6)
+
+urban_ids     <- read.csv(file.path(data_dir, "kent_urban_focus_58hex_ids.csv"))$cell_id
+urban_outline <- st_union(filter(clipped, cell_id %in% urban_ids))
+
+count_year <- function(yr) {
+  pts <- read.csv(file.path(data_dir, sprintf("kent_bees_%d_08.csv", yr))) %>%
+    filter(!is.na(uuid), uuid != "") %>%
+    distinct(uuid, .keep_all = TRUE) %>%
+    mutate(date      = as.Date(substr(gsub("/", "-", observed_on), 1, 10), format = "%Y-%m-%d"),
+           longitude = as.numeric(longitude),
+           latitude  = as.numeric(latitude)) %>%
+    filter(format(date, "%Y") == as.character(yr), format(date, "%m") == "08",
+           is.finite(longitude), is.finite(latitude)) %>%
+    st_as_sf(coords = c("longitude", "latitude"), crs = 4326) %>%
+    st_transform(5070) %>%
+    st_filter(kent)
+  tabulate(sapply(st_intersects(pts, hex), function(i) i[1]), nbins = nrow(hex))
+}
+
+counts <- lapply(2023:2025, count_year)
+names(counts) <- 2023:2025
+sapply(counts, sum)   # should be 95, 116, 208
+```
+
+Notes:
+
+## Annual density, whole county
+
+```{r annual, fig.width=10, fig.height=4.5, fig.cap="Density of August bee records (records per km² of each hexagon's area inside Kent County) for 2023, 2024 and 2025, on the same color scale. The palest cells had no records."}
+annual <- bind_rows(lapply(names(counts), function(yr) {
+  clipped %>%
+    mutate(records = counts[[yr]][cell_id],
+           density = records / area_km2,
+           panel   = sprintf("August %s (%d records)", yr, sum(counts[[yr]])))
+}))
+
+p1 <- ggplot(annual) +
+  geom_sf(aes(fill = density), color = "white", linewidth = 0.25) +
+  geom_sf(data = kent, fill = NA, color = "#202020", linewidth = 0.6) +
+  scale_fill_gradient(low = "#F2F5EF", high = "#0F5A32", trans = "sqrt", name = "Records per km²") +
+  facet_wrap(~panel, nrow = 1) +
+  theme_void() +
+  theme(legend.position = "bottom")
+
+p1
+ggsave(file.path(asset_dir, "density_annual_county.png"), p1,
+       width = 12, height = 6.5, dpi = 200, bg = "white")
+```
+
+Notes:
+
+## Pooled density with Urban 58
+
+```{r pooled, fig.width=7, fig.height=7, fig.cap=sprintf("Density of pooled August 2023–2025 bee records (n = %d). The red outline is the Urban 58 study area.", sum(Reduce(`+`, counts)))}
+pooled <- clipped %>%
+  mutate(records = Reduce(`+`, counts)[cell_id],
+         density = records / area_km2)
+
+p2 <- ggplot(pooled) +
+  geom_sf(aes(fill = density), color = "white", linewidth = 0.25) +
+  geom_sf(data = urban_outline, fill = NA, color = "#C23B42", linewidth = 0.9) +
+  geom_sf(data = kent, fill = NA, color = "#202020", linewidth = 0.6) +
+  scale_fill_gradient(low = "#F2F5EF", high = "#0F5A32", trans = "sqrt", name = "Records per km²") +
+  theme_void()
+
+p2
+ggsave(file.path(asset_dir, "density_pooled_urban58.png"), p2,
+       width = 8, height = 8.5, dpi = 200, bg = "white")
+```
+
+## Interpretation
+
+*Does adjusting for cell area change which parts of the county look
+busiest?*
+
+```{r checking R version}
+R.version.string
+```

@@ -1,9 +1,4 @@
 # Kent County: August 2025, 3 bee species -> Bee Count grids + exploratory LISA
-# ------------------------------------------------------------------------------
-# Run from the repository root: source("R/pilots/Kent_BeeCount_Grid_LISA.R")
-# Input CSVs and county shapefile belong in data/raw/ (ignored by Git).
-# Outputs are saved under outputs/figures/kent_2025_08/.
-# IMPORTANT: Counts represent iNaturalist reports, NOT biological abundance.
 
 YEAR <- 2025L
 MONTH <- 8L
@@ -25,6 +20,8 @@ species_files <- c(
   "Bombus impatiens" = "data/pilot_inputs/Bombus_impatiens.csv",
   "Xylocopa virginica" = "data/pilot_inputs/Xylocopa_virginica.csv"
 )
+
+species_files
 
 parse_observed_date <- function(x) {
   x <- trimws(as.character(x))
