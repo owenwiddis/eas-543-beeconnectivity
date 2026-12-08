@@ -1,0 +1,134 @@
+---
+title: "Kent County Bee Counts: Pooled LISA in Urban 58, August 2023–2025"
+author: "Owen Widdis"
+date: "`r Sys.Date()`"
+output: pdf_document
+editor_options:
+  markdown:
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+## Libraries and data
+
+```{r packages, echo=FALSE}
+xfun::pkg_attach(c("sf", "dplyr", "ggplot2", "spdep", "kableExtra", "here"),
+                 install = TRUE)
+```
+
+This is step 3 of the pipeline. Single Augusts have few records per
+cell, so here we add the three Augusts together and run one LISA on the
+pooled counts in Urban 58. Run step 2 first, since this reads its
+per-cell counts.
+
+Urban 58 was chosen partly from where records are, so this is an
+exploratory test, not a confirmatory one. We report both unadjusted and
+BH-adjusted results so they are not confused.
+
+#### Data
+
+- **kent_urban_focus_58hex.geojson** (`data/pilot_inputs/`): the 58
+  Urban 58 hexagons
+- **per_hex_counts_and_changes.csv** (`outputs/figures/kent_2023_2025/`):
+  counts per cell and year from step 2
+
+```{r data}
+out_dir <- here("outputs", "figures", "kent_2023_2025")
+
+hex58  <- st_read(here("data", "pilot_inputs", "kent_urban_focus_58hex.geojson"), quiet = TRUE) %>%
+  st_transform(5070)
+counts <- read.csv(file.path(out_dir, "per_hex_counts_and_changes.csv"))
+
+# Pooled count = 2023 + 2024 + 2025 for each Urban 58 cell
+hex58 <- hex58 %>%
+  left_join(counts, by = "cell_id") %>%
+  mutate(pooled_count = count_2023 + count_2024 + count_2025)
+
+sum(hex58$pooled_count)   # should be 412
+```
+
+Notes:
+
+## Pooled LISA
+
+Same settings as steps 1 and 2 (queen neighbors, row-standardized
+weights, 999 permutations, two-sided), with a different seed.
+
+```{r lisa}
+x <- hex58$pooled_count
+
+# Step 1. Neighbors and weights
+nb <- poly2nb(hex58, queen = TRUE)
+lw <- nb2listw(nb, style = "W")
+
+# Step 2. Local Moran's I
+set.seed(543)
+lisa <- localmoran_perm(x, lw, nsim = 999, alternative = "two.sided", iseed = 543)
+
+# Step 3. Quadrants, then label with unadjusted and BH-adjusted p-values
+z     <- x - mean(x)
+lag_z <- lag.listw(lw, z)
+
+hex58 <- hex58 %>%
+  mutate(local_I = lisa[, "Ii"],
+         p_perm  = lisa[, "Pr(z != E(Ii)) Sim"],
+         p_BH    = p.adjust(p_perm, method = "BH"),
+         quadrant = case_when(z > 0 & lag_z > 0 ~ "High-High",
+                              z < 0 & lag_z < 0 ~ "Low-Low",
+                              z > 0 & lag_z < 0 ~ "High-Low",
+                              z < 0 & lag_z > 0 ~ "Low-High",
+                              TRUE ~ "Not significant"),
+         LISA_unadjusted = ifelse(p_perm < 0.05, quadrant, "Not significant"),
+         LISA_BH         = ifelse(p_BH < 0.05, quadrant, "Not significant"))
+
+hex58 %>%
+  st_drop_geometry() %>%
+  select(cell_id, bee_count = pooled_count, local_I, p_perm, p_BH, LISA_unadjusted, LISA_BH) %>%
+  write.csv(file.path(out_dir, "Kent_Urban58_LISA_Pooled_2023_2025.csv"), row.names = FALSE)
+```
+
+```{r T1, echo=FALSE}
+hex58 %>%
+  st_drop_geometry() %>%
+  count(LISA_unadjusted, name = "Cells") %>%
+  kableExtra::kable(col.names = c("LISA category (unadjusted p < 0.05)", "Cells"),
+                    caption = sprintf("Pooled August 2023–2025 LISA in Urban 58. Cells significant after BH adjustment: %d.",
+                                      sum(hex58$p_BH < 0.05)))
+```
+
+Notes:
+
+```{r pooledmap, echo=FALSE, fig.width=8, fig.height=7, fig.cap=sprintf("Pooled August 2023–2025 bee reports in Urban 58 (n = %d). Colored outlines mark cells with unadjusted p < 0.05; %d cells remain significant after BH adjustment.", sum(x), sum(hex58$p_BH < 0.05))}
+sig_hex <- hex58 %>%
+  filter(LISA_unadjusted != "Not significant")
+
+p <- ggplot() +
+  geom_sf(data = hex58, aes(fill = pooled_count), color = "grey75", linewidth = 0.35) +
+  geom_sf(data = sig_hex, aes(color = LISA_unadjusted), fill = NA, linewidth = 1.3) +
+  scale_fill_gradient(low = "#EDF3ED", high = "#176B3A", transform = "sqrt",
+                      breaks = c(0, 5, 10, 20, 40, 80), name = "Bee reports") +
+  scale_color_manual(values = c("High-High" = "#C23B42", "Low-Low" = "#2C7FB8",
+                                "High-Low" = "#F28E2B", "Low-High" = "#7A3E9D"),
+                     name = "LISA type") +
+  ggtitle("Urban 58: pooled bee reports, August 2023–2025") +
+  theme_void()
+
+p
+ggsave(file.path(out_dir, "Kent_Urban58_Pooled_AllLISA.png"), p,
+       width = 11, height = 9, dpi = 200, bg = "white")
+```
+
+## Interpretation
+
+*Does pooling three Augusts produce clusters that a single August does
+not?*
+
+*Why might cells that are significant before adjustment not survive BH
+correction?*
+
+```{r checking R version}
+R.version.string
+```

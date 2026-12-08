@@ -1,0 +1,317 @@
+---
+title: "Kent County Bee Counts: Grids and Exploratory LISA (August 2025)"
+author: "Claire Ye, Minhai Li, Owen Widdis"
+date: "`r Sys.Date()`"
+output: pdf_document
+editor_options:
+  markdown:
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+## Libraries and data
+
+```{r packages, echo=FALSE}
+xfun::pkg_attach(c("sf", "dplyr", "tidyr", "ggplot2", "spdep", "kableExtra", "here"),
+                 install = TRUE)
+```
+
+This is step 1 of the pipeline. It sets up the August 2025 baseline:
+reading the three species exports, keeping the records inside Kent
+County, counting them on a few grids, and running an exploratory LISA on
+the 6 km hexagons that the rest of the project uses.
+
+Counts are iNaturalist **reports**, not bee abundance. A cell with zero
+records means nobody reported a bee there, not that bees are absent.
+
+```{r parameters}
+year  <- 2025
+month <- 8
+
+# main hexagon width in meters
+hex_main  <- 6000
+
+# widths for the scale check
+hex_sizes <- c(4000, 6000, 8000)
+
+# permutations for LISA
+nsim <- 999
+
+data_dir <- here("data", "pilot_inputs")
+out_dir  <- here("outputs", "figures", "kent_2025_08")
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+```
+
+#### Data
+
+The three CSVs in `data/pilot_inputs/` are Michigan statewide iNaturalist exports,
+one per species.
+
+- **Apis_mellifera.csv**, western honey bee
+- **Bombus_impatiens.csv**, common eastern bumble bee
+- **Xylocopa_virginica.csv**, eastern carpenter bee
+
+```{r data}
+species_files <- c("Apis mellifera"     = "Apis_mellifera.csv",
+                   "Bombus impatiens"   = "Bombus_impatiens.csv",
+                   "Xylocopa virginica" = "Xylocopa_virginica.csv")
+
+# Read each export and tag it with its species name
+bees_raw <- bind_rows(lapply(names(species_files), function(sp) {
+  read.csv(file.path(data_dir, species_files[sp])) %>%
+    select(uuid, observed_on, longitude, latitude) %>%
+    mutate(across(everything(), as.character),
+           species = sp)
+}))
+
+# Remove blank/duplicate records and keep August 2025 records with coordinates
+bees <- bees_raw %>%
+  filter(!is.na(uuid), uuid != "") %>%
+  distinct(uuid, .keep_all = TRUE) %>%
+  mutate(date = as.Date(substr(gsub("/", "-", observed_on), 1, 10), format = "%Y-%m-%d"),
+         longitude = as.numeric(longitude),
+         latitude  = as.numeric(latitude)) %>%
+  filter(format(date, "%Y") == as.character(year),
+         as.integer(format(date, "%m")) == month,
+         is.finite(longitude), is.finite(latitude))
+```
+
+
+
+## Kent County boundary and bee points
+
+The county boundary is the 2024 Census TIGER file. Everything is projected
+to NAD83 / Conus Albers (EPSG:5070), which is equal-area and in meters, so
+every hexagon covers the same area.
+
+```{r county}
+kent <- st_read(file.path(data_dir, "kent_2024.geojson"), quiet = TRUE) %>%
+  filter(as.character(GEOID) == "26081") %>%
+  st_make_valid() %>%
+  st_transform(5070) %>%
+  # one polygon for the whole county
+  summarise(name = "Kent County")
+
+# Convert records to points and keep the ones inside Kent
+bees_kent <- bees %>%
+  st_as_sf(coords = c("longitude", "latitude"), crs = 4326, remove = FALSE) %>%
+  st_transform(5070) %>%
+  st_filter(kent)
+```
+
+```{r T1, echo=FALSE}
+bees_kent %>%
+  st_drop_geometry() %>%
+  count(species, name = "Records") %>%
+  kableExtra::kable(col.names = c("Species", "Records"),
+                    caption = "August 2025 bee records inside Kent County")
+```
+
+## Counting records on a grid
+
+`count_on_grid()` takes a grid, keeps every cell that touches the county,
+and counts each record in exactly one cell. Cells with zero records are
+kept, because dropping them would leave holes in the neighbor structure
+that LISA needs. The function returns two versions of the grid: the full
+cells (used for neighbors) and cells clipped to the county outline (used
+for maps).
+
+```{r grid-function}
+count_on_grid <- function(grid_geom) {
+# Keep cells that touch the county and number them
+  grid <- st_sf(geometry = grid_geom) %>%
+    filter(lengths(st_intersects(., kent)) > 0) %>%
+    mutate(cell_id = row_number())
+
+# Assign each record to one cell (the first match, for points on a border)
+  counts <- bees_kent %>%
+    st_drop_geometry() %>%
+    mutate(cell_id = sapply(st_intersects(bees_kent, grid), function(i) i[1]),
+           species = gsub(" ", "_", species)) %>%
+    count(cell_id, species) %>%
+    pivot_wider(names_from = species, values_from = n, values_fill = 0)
+
+# Join counts back to the grid; cells with no records get 0
+  grid <- grid %>%
+    left_join(counts, by = "cell_id") %>%
+    mutate(across(-c(cell_id, geometry), ~ replace_na(.x, 0)),
+           bee_count = rowSums(across(-c(cell_id, geometry))))
+
+  display <- suppressWarnings(st_intersection(grid, st_geometry(kent)))
+  list(grid = grid, display = display)
+}
+
+# Shared map style for count maps
+plot_count <- function(result, title_text, with_points = FALSE) {
+  p <- ggplot() +
+    geom_sf(data = result$display, aes(fill = bee_count), color = "white", linewidth = 0.3) +
+    geom_sf(data = kent, fill = NA, color = "#263f4c", linewidth = 0.6) +
+    scale_fill_gradient(low = "#ecf2eb", high = "#24734f", name = "Reported\nrecords") +
+    ggtitle(title_text) +
+    theme_void()
+  if (with_points) {
+    p <- p + geom_sf(data = bees_kent, color = "#c75a38", size = 0.4, alpha = 0.45)
+  }
+  p
+}
+```
+
+Notes:
+
+### Simple partitions (2, 4 and 9 cells)
+
+These rectangles only show how coarse grids hide the pattern. They are
+too few cells for LISA, so they are saved but not tested.
+
+```{r partitions}
+partitions <- list(`2_cells` = c(2, 1), `4_cells` = c(2, 2), `9_cells` = c(3, 3))
+
+for (nm in names(partitions)) {
+  result <- count_on_grid(st_make_grid(kent, n = partitions[[nm]], square = TRUE))
+  ggsave(file.path(out_dir, paste0("Kent_", nm, "_bee_count.png")),
+         plot_count(result, paste("Kent:", gsub("_", " ", nm))),
+         width = 8, height = 6, dpi = 240, bg = "white")
+  write.csv(st_drop_geometry(result$grid),
+            file.path(out_dir, paste0("Kent_", nm, "_counts.csv")), row.names = FALSE)
+}
+```
+
+### Hexagon scale check (4, 6 and 8 km)
+
+We compared three hexagon widths before settling on 6 km. Table 2 shows
+how the number of empty cells and the largest cell count change with
+cell size.
+
+```{r hex-scales}
+hex_results <- list()
+
+for (m in hex_sizes) {
+  key <- paste0(m / 1000, "km")
+  hex_results[[key]] <- count_on_grid(st_make_grid(kent, cellsize = m, square = FALSE))
+  write.csv(st_drop_geometry(hex_results[[key]]$grid),
+            file.path(out_dir, sprintf("Kent_hex_%dkm_counts.csv", m / 1000)), row.names = FALSE)
+  ggsave(file.path(out_dir, sprintf("Kent_hex_%dkm_counts.png", m / 1000)),
+         plot_count(hex_results[[key]], sprintf("Kent bee records, %d km hexagons", m / 1000),
+                    with_points = m == hex_main),
+         width = 9, height = 7.5, dpi = 260, bg = "white")
+}
+
+# Summary of each grid
+scale_summary <- bind_rows(lapply(hex_sizes, function(m) {
+  v <- hex_results[[paste0(m / 1000, "km")]]$grid$bee_count
+  data.frame(hex_width_m = m, n_cells = length(v), total_count = sum(v),
+             average_all_cells = mean(v), median_all_cells = median(v),
+             median_nonzero_cells = median(v[v > 0]), zero_cells = sum(v == 0),
+             cells_with_at_least_10 = sum(v >= 10), max_cell_count = max(v))
+}))
+write.csv(scale_summary, file.path(out_dir, "Kent_hex_scale_diagnostics.csv"), row.names = FALSE)
+```
+
+```{r T2, echo=FALSE}
+kableExtra::kable(scale_summary, digits = 2,
+  col.names = c("Width (m)", "Cells", "Records", "Mean", "Median", "Median (non-zero)",
+                "Zero cells", "Cells with 10+", "Max"),
+  caption = "Records per cell for three hexagon widths, August 2025")
+```
+
+Notes:
+
+```{r hexmap, echo=FALSE, fig.cap=sprintf("August 2025 bee records (n = %d) counted in %d hexagons 6 km wide. Orange points are individual reports. Edge hexagons are clipped to the county outline for display only.", nrow(bees_kent), nrow(hex_results[['6km']]$grid))}
+plot_count(hex_results[["6km"]], "Kent bee records, 6 km hexagons", with_points = TRUE)
+```
+
+## Exploratory LISA on 6 km hexagons
+
+We use Local Moran's I with queen contiguity (cells sharing an edge or a
+corner are neighbors) and row-standardized weights. Significance comes
+from 999 conditional permutations, and p-values are adjusted for 95
+separate tests with the Benjamini–Hochberg (BH) method.
+
+```{r weights}
+hex6 <- hex_results[["6km"]]$grid
+
+# Step 1. Queen neighbors and row-standardized weights (full cells, not clipped)
+nb <- poly2nb(hex6, queen = TRUE)
+w  <- nb2listw(nb, style = "W", zero.policy = TRUE)
+
+summary(card(nb))   # neighbors per cell
+```
+
+```{r lisa}
+x <- hex6$bee_count
+
+# Step 2. Local Moran's I with permutation p-values
+set.seed(2026)
+lisa <- localmoran_perm(x, w, nsim = nsim, zero.policy = TRUE,
+                        alternative = "two.sided", iseed = 2026)
+
+# Step 3. Adjust p-values and label each cell by its quadrant
+z     <- x - mean(x)
+lag_z <- lag.listw(w, z, zero.policy = TRUE)
+
+hex6 <- hex6 %>%
+  mutate(local_I = lisa[, "Ii"],
+         p_perm  = lisa[, "Pr(z != E(Ii)) Sim"],
+         p_BH    = p.adjust(p_perm, method = "BH"),
+         quadrant = case_when(z > 0 & lag_z > 0 ~ "High-High",
+                              z < 0 & lag_z < 0 ~ "Low-Low",
+                              z > 0 & lag_z < 0 ~ "High-Low",
+                              z < 0 & lag_z > 0 ~ "Low-High",
+                              TRUE ~ "Not significant"),
+         LISA = ifelse(p_BH < 0.05, quadrant, "Not significant"),
+         LISA = factor(LISA, levels = c("High-High", "Low-Low", "High-Low",
+                                        "Low-High", "Not significant"))) %>%
+  select(-quadrant)
+```
+
+```{r T3, echo=FALSE}
+hex6 %>%
+  st_drop_geometry() %>%
+  count(LISA, name = "Cells", .drop = FALSE) %>%
+  kableExtra::kable(col.names = c("LISA category", "Cells"),
+                    caption = "LISA categories for 6 km hexagons, August 2025 (BH-adjusted p < 0.05)")
+```
+
+Notes:
+
+```{r lisamap, echo=FALSE, fig.cap=sprintf("Local Moran's I for August 2025 bee records in 6 km hexagons (999 permutations, BH-adjusted p < 0.05). %d cells form a significant High–High cluster. Boundary hexagons are only partly inside the county, so interpret edge cells with caution.", sum(hex6$LISA == "High-High"))}
+hex6_display <- suppressWarnings(st_intersection(hex6, st_geometry(kent)))
+
+p_lisa <- ggplot() +
+  geom_sf(data = hex6_display, aes(fill = LISA), color = "white", linewidth = 0.3) +
+  geom_sf(data = kent, fill = NA, color = "#263f4c", linewidth = 0.6) +
+  scale_fill_manual(values = c("High-High" = "#b3474b", "Low-Low" = "#4676a8",
+                               "High-Low" = "#d69a59", "Low-High" = "#7caf93",
+                               "Not significant" = "#e0e3e3"),
+                    drop = FALSE, name = "Local Moran") +
+  ggtitle("Kent: exploratory LISA, 6 km hexagons (August 2025)") +
+  theme_void()
+
+p_lisa
+```
+
+## Saving outputs
+
+These files are read by step 2 (`Kent_BeeCount_LISA_2023_2025.R`).
+
+```{r save}
+ggsave(file.path(out_dir, "Kent_hex_6km_LISA.png"), p_lisa,
+       width = 9, height = 7.5, dpi = 260, bg = "white")
+write.csv(st_drop_geometry(hex6), file.path(out_dir, "Kent_hex_6km_LISA.csv"), row.names = FALSE)
+st_write(hex6_display, file.path(out_dir, "Kent_hex_6km_LISA.gpkg"),
+         quiet = TRUE, delete_dsn = TRUE)
+```
+
+## Interpretation
+
+*What does the 6 km grid show about where bees are reported in Kent
+County?*
+
+*Which cells form clusters, and could observer effort explain them?*
+
+```{r checking R version}
+R.version.string
+```
