@@ -24,7 +24,7 @@ xfun::pkg_attach(c("sf", "dplyr", "tidyr", "ggplot2", "spdep", "jsonlite", "kabl
 
 ### Data descriptions
 
-All inputs are kept out of GitHub. A zipped copy of `data/pilot_inputs/` is on the team Google Drive: [LINK]
+All inputs are kept out of GitHub. A zipped copy of `data/pilot_inputs/` and `data/pilot_inputs_aug2016_2026/` is on the team Google Drive: <https://drive.google.com/file/d/1wdEJ49d7pKM5xk0I4L9-hUy3slwpSxWJ/view?usp=drive_link>
 
 **iNaturalist reports of three bee species.** iNaturalist is a community-based
 nonprofit platform where people record observations of plants, animals, fungi
@@ -39,8 +39,7 @@ August, and is clipped to Kent County, Michigan.
 - `kent_bees_2016_2026_08.csv` (`data/pilot_inputs_aug2016_2026/`): second
   download (16 November 2026), used for the August 2016–2026 comparison.
 - `kent_bees_2016_2026_08_observers.csv` (`data/pilot_inputs_aug2016_2026/`):
-  the same August 2016–2026 records with observer usernames, made by section 7.
-  Not shared, because it contains usernames.
+  the same August 2016–2026 records with observer usernames.
 
 **2024 TIGER/Line county shapefile** (U.S. Census Bureau). Used to make
 `kent_2024.geojson`, the Kent County boundary and study window.
@@ -54,19 +53,15 @@ resolution, used only to select the Urban 58 study area (cells with at least
 
 This analysis RMD file runs our entire analysis. It follows this order:
 
-1. Session parameters and folder paths are defined
-2. Exploratory data analysis
-3. Designing the hexagonal grid over Kent County
-4. August 2025 baseline and grid-size check
-5. Annual LISA for August 2023, 2024 and 2025 (county and Urban 58)
-6. Pooled August 2023–2025 LISA in Urban 58
-7. Global Moran's I
-8. Density maps
-9. Observer check: are the Interior 30 clusters driven by a few people?
+1. Load data and explore: records by year and species, and where they fall
+2. Refining the study area: the 6 km hexagon grid, Urban 58 and Interior 30
+3. Analysis: global Moran's I, annual LISA for August 2023–2025 (county and
+   Urban 58), and pooled August 2023–2025 LISA in Urban 58
+4. Observer check: are the Interior 30 clusters driven by a few people?
 
 The report (`reports/kent_report/Kent_Report.Rmd`) reads the tables and
 figures saved here, so after knitting this file you can knit the report
-directly. Section 7 downloads records from iNaturalist the
+directly. Section 4 downloads records from iNaturalist the
 first time it runs (a few minutes) and reuses the saved copy after that.
 
 Counts are iNaturalist reports, not bee abundance. A cell with zero
@@ -79,26 +74,22 @@ years <- 2023:2025
 # main hexagon width in meters
 hex_width <- 6000
 
-# widths for the scale check
-hex_sizes <- c(4000, 6000, 8000)
-
 # permutations for LISA and global Moran's I
 nsim <- 999
 
 ```
 
-```{r diectories}
+```{r directories}
 data_dir    <- here("data", "pilot_inputs")
-out_2025    <- here("outputs", "figures", "kent_2025_08")
 out_annual  <- here("outputs", "figures", "kent_2023_2025")
 out_moran   <- here("outputs", "figures", "global_moran")
 out_obs     <- here("outputs", "figures", "observer_check")
 asset_dir   <- here("reports", "kent_report", "assets")
 report_data <- here("reports", "kent_report", "data")
-for (d in c(out_2025, out_annual, out_moran, out_obs)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+for (d in c(out_annual, out_moran, out_obs)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
 ```
 
-# 1. Records, EDA and grid
+# 1. Load data and explore
 
 ## Load and project data
 ```{r load-data}
@@ -121,7 +112,7 @@ points_by_year <- setNames(lapply(years, read_year), years)
 
 ### Records by year and species
 
-```{r T1, echo=FALSE}
+```{r species-table, echo=FALSE}
 
 species_tab <- bind_rows(lapply(names(points_by_year), function(yr) {
   points_by_year[[yr]] %>% st_drop_geometry() %>% count(species) %>% mutate(Year = yr)
@@ -133,7 +124,7 @@ kableExtra::kable(species_tab, caption = "August bee records inside Kent County 
 
 ```
 
-Reported records ~doubled between August 2023 and August 2025. *Bombus impatiens* accounts for
+Reported records roughly doubled between August 2023 and August 2025. *Bombus impatiens* accounts for
 `r round(100 * sum(species_tab[["Bombus impatiens"]]) / sum(species_tab$Total))`% of all
 records. This does not reflect the abundance of bees, but rather the total amount of reporting in the county during these time periods.
 
@@ -179,13 +170,13 @@ ggsave(here("outputs", "figures", "eda_point_map.png"), p_points,
        width = 11, height = 4.6, dpi = 200, bg = "white")
 ```
 
-Each figures shows a concentration towards the lower half of the county, which represents the Grand Rapids Metro area, the most built and populated area of the county. This does not reflect more bees in this area, but more people, so therefore more reports to iNaturalist.
+Each panel shows a concentration towards the lower half of the county, which represents the Grand Rapids Metro area, the most built and populated area of the county. This likely reflects where more people live and report, not necessarily where there are more bees.
 
-## Study Areas
+# 2. Refining the study area
 
-### Building the grid
+## Building the grid
 
-Here, we build the 6km hexagonal grid and use the same 95 cells across all years and analyses. Cells that have no records remain within the grid to avoid losing 1-1 comparability between time periods and tests. Additionally, we kept these cells for our future LISA analysis. Since LISA compares each cell with neighboring cells, removing cells across analyses would change our results across study windows. 
+Here, we build a 6km hexagonal grid and use the same 95 cells across all years and analyses. Cells that have no records remain within the grid to avoid losing 1-1 comparability between time periods and tests. Additionally, we kept these cells for our future LISA analysis. Since LISA compares each cell with neighboring cells, removing cells across analyses would change our results across study windows. 
 
 ```{r grid-creation}
 # Keep the cells of any grid that touch the county and number them
@@ -212,18 +203,10 @@ nrow(hex_all)                 # 95
 sapply(counts_by_year, sum)   # 95, 116, 208
 ```
 
-We narrowed the 95-hexagon county grid in four steps (Table 2). First, 36 cells had at least 30% cover of NLCD 2025 developed classes 21–24 (open space and low, medium, and high intensity). The largest queen-connected group of these formed a 33-cell developed core, and adding one ring of neighboring cells gave a 58-cell focal area, Urban 58, which keeps 98–99% of records while removing mostly agricultural cells. To test whether results depend on cells at the edge of the study area, we defined Interior 30: cells whose sixqueen neighbors all fall within Urban 58, keeping the largest connected group of these (ties broken by the
+We narrowed the 95-hexagon county grid in four steps (Table 2). First, 36 cells had at least 30% cover of NLCD 2025 developed classes 21–24 (open space and low, medium, and high intensity). The largest queen-connected group of these formed a 33-cell developed core, and adding one ring of neighboring cells gave a 58-cell focal area, Urban 58, which keeps 98–99% of records while removing mostly agricultural cells. To test whether results depend on cells at the edge of the study area, we defined Interior 30: cells whose six queen neighbors all fall within Urban 58, keeping the largest connected group of these (ties broken by the
 smallest cell ID). Interior 30 was selected by geometry alone, without reference to counts or p-values, and it is the fixed area for the 2016–2026 comparison. Both subsets form a single connected component with no isolated cells.
 
-**Urban 58** was selected separately with NLCD 2025 land cover: cells
-with at least 30% developed land (classes 21–24), the largest connected
-group of those (33 cells), plus one ring of neighbors (58 cells). Because
-the choice was partly informed by where records are, Urban 58 results are
-exploratory.
-
-**Interior 30** is made from geometry only: Urban 58 cells whose six
-neighbors are all in Urban 58, keeping the largest connected group (ties
-go to the group with the smallest cell ID).
+Because Urban 58 was partly informed by where records are, results for it are exploratory.
 
 ```{r study-areas}
 focus_ids <- read.csv(file.path(data_dir, "kent_urban_focus_58hex_ids.csv"))$cell_id
@@ -273,322 +256,12 @@ kableExtra::kable(study_area, booktabs = TRUE,
   kableExtra::kable_styling(latex_options = "HOLD_position")
 ```
 
-### Global spatial autocorrelation - Local Moran's I 
 
-Before running LISA, we tested each map for global spatial autocorrelation with Moran’s I (Moran, 1950), using queen-contiguity, row-standardized weights, 999 permutations, and a one-sided test for positive auto-correlation.
+# 3. Analysis
 
-Every LISA in this file uses the same settings: queen neighbors (cells
-sharing an edge or a corner), row-standardized weights, 999 conditional
-permutations, two-sided tests, and Benjamini–Hochberg (BH) adjusted
-p-values. A cell is labeled only when its adjusted p < 0.05.
+## Global spatial autocorrelation (Global Moran's I)
 
-```{r lisa-function}
-lisa_colors <- c("High-High" = "#b3474b", "Low-Low" = "#4676a8", "High-Low" = "#d69a59",
-                 "Low-High" = "#7caf93", "Not significant" = "#e0e3e3")
-
-calc_lisa <- function(grid, x, yr, label, seed = 2026) {
-  # Neighbors and weights (full cells, not clipped)
-  nb <- poly2nb(grid, queen = TRUE)
-  w  <- nb2listw(nb, style = "W", zero.policy = TRUE)
-
-  # Local Moran's I with permutation p-values
-  set.seed(seed)
-  lisa <- localmoran_perm(x, w, nsim = nsim, zero.policy = TRUE,
-                          alternative = "two.sided", iseed = seed)
-
-  # Quadrant of each cell, then BH adjustment
-  z     <- x - mean(x)
-  lag_z <- lag.listw(w, z, zero.policy = TRUE)
-  grid %>%
-    mutate(bee_count = x,
-           local_I = lisa[, "Ii"],
-           p_perm  = lisa[, "Pr(z != E(Ii)) Sim"],
-           p_BH    = p.adjust(p_perm, method = "BH"),
-           quadrant = case_when(z > 0 & lag_z > 0 ~ "High-High",
-                                z < 0 & lag_z < 0 ~ "Low-Low",
-                                z > 0 & lag_z < 0 ~ "High-Low",
-                                z < 0 & lag_z > 0 ~ "Low-High",
-                                TRUE ~ "Not significant"),
-           LISA = ifelse(p_BH < 0.05, quadrant, "Not significant"),
-           year = yr,
-           analysis = label)
-}
-
-lisa_map <- function(result, outline, title_text) {
-  ggplot() +
-    geom_sf(data = clip_to(result, outline) %>% mutate(LISA = factor(LISA, levels = names(lisa_colors))),
-            aes(fill = LISA), color = "white", linewidth = 0.3) +
-    geom_sf(data = outline, fill = NA, color = "#263f4c", linewidth = 0.6) +
-    scale_fill_manual(values = lisa_colors, drop = FALSE, name = "Local Moran") +
-    ggtitle(title_text) +
-    theme_void()
-}
-
-count_map <- function(grid, outline, title_text, max_count = NA, points = NULL) {
-  p <- ggplot() +
-    geom_sf(data = grid, aes(fill = bee_count), color = "white", linewidth = 0.25) +
-    geom_sf(data = outline, fill = NA, color = "#263f4c", linewidth = 0.6) +
-    scale_fill_gradient(low = "#ecf2eb", high = "#24734f", limits = c(0, max_count),
-                        name = "Reported\nrecords") +
-    ggtitle(title_text) +
-    theme_void()
-  if (!is.null(points)) p <- p + geom_sf(data = points, color = "#c75a38", size = 0.4, alpha = 0.45)
-  p
-}
-```
-
-# 2. August 2025 baseline and grid size
-
-Before settling on 6 km hexagons we compared coarse partitions and three
-hexagon widths for August 2025.
-
-```{r grid-size}
-bees_2025 <- points_by_year[["2025"]]
-
-# Counts per species and in total, for saving
-species_table <- function(cells) {
-  bees_2025 %>%
-    st_drop_geometry() %>%
-    mutate(cell_id = sapply(st_intersects(bees_2025, cells), function(i) i[1]),
-           species = gsub(" ", "_", species)) %>%
-    count(cell_id, species) %>%
-    pivot_wider(names_from = species, values_from = n, values_fill = 0) %>%
-    right_join(st_drop_geometry(cells), by = "cell_id") %>%
-    mutate(across(everything(), ~ replace_na(.x, 0))) %>%
-    arrange(cell_id) %>%
-    mutate(bee_count = rowSums(across(-cell_id)))
-}
-
-# Simple partitions (2, 4 and 9 rectangles): too few cells for LISA, saved for illustration
-partitions <- list(`2_cells` = c(2, 1), `4_cells` = c(2, 2), `9_cells` = c(3, 3))
-for (nm in names(partitions)) {
-  cells <- make_cells(st_make_grid(kent, n = partitions[[nm]], square = TRUE))
-  tab <- species_table(cells)
-  write.csv(tab, file.path(out_2025, paste0("Kent_", nm, "_counts.csv")), row.names = FALSE)
-  ggsave(file.path(out_2025, paste0("Kent_", nm, "_bee_count.png")),
-         count_map(clip_to(mutate(cells, bee_count = tab$bee_count), kent), kent,
-                   paste("Kent:", gsub("_", " ", nm))),
-         width = 8, height = 6, dpi = 240, bg = "white")
-}
-
-# Hexagons 4, 6 and 8 km wide
-scale_summary <- bind_rows(lapply(hex_sizes, function(m) {
-  cells <- make_cells(st_make_grid(kent, cellsize = m, square = FALSE))
-  tab <- species_table(cells)
-  write.csv(tab, file.path(out_2025, sprintf("Kent_hex_%dkm_counts.csv", m / 1000)), row.names = FALSE)
-  ggsave(file.path(out_2025, sprintf("Kent_hex_%dkm_counts.png", m / 1000)),
-         count_map(clip_to(mutate(cells, bee_count = tab$bee_count), kent), kent,
-                   sprintf("Kent bee records, %d km hexagons", m / 1000),
-                   points = if (m == hex_width) bees_2025),
-         width = 9, height = 7.5, dpi = 260, bg = "white")
-  v <- tab$bee_count
-  data.frame(hex_width_m = m, n_cells = length(v), total_count = sum(v),
-             average_all_cells = mean(v), median_all_cells = median(v),
-             median_nonzero_cells = median(v[v > 0]), zero_cells = sum(v == 0),
-             cells_with_at_least_10 = sum(v >= 10), max_cell_count = max(v))
-}))
-write.csv(scale_summary, file.path(out_2025, "Kent_hex_scale_diagnostics.csv"), row.names = FALSE)
-```
-
-```{r T2, echo=FALSE}
-kableExtra::kable(scale_summary, digits = 2,
-  col.names = c("Width (m)", "Cells", "Records", "Mean", "Median", "Median (non-zero)",
-                "Zero cells", "Cells with 10+", "Max"),
-  caption = "Records per cell for three hexagon widths, August 2025")
-```
-
-```{r hexmap, echo=FALSE, fig.cap=sprintf("August 2025 bee records (n = %d) counted in %d hexagons 6 km wide. Orange points are individual reports. Edge hexagons are clipped to the county outline for display only.", nrow(bees_2025), nrow(hex_all))}
-count_map(clip_to(mutate(hex_all, bee_count = counts_by_year[["2025"]]), kent), kent,
-          "Kent bee records, 6 km hexagons", points = bees_2025)
-```
-
-# 3. Annual LISA, August 2023–2025
-
-Each year is tested twice: for the whole county (95 cells) and for Urban
-58. Count maps share one color scale so the years can be compared.
-
-```{r annual-lisa}
-lisa_county <- list()
-lisa_urban  <- list()
-max_count   <- max(unlist(counts_by_year))
-
-for (yr in as.character(years)) {
-  v <- counts_by_year[[yr]]
-  lisa_county[[yr]] <- calc_lisa(hex_all, v, as.integer(yr), "full_county")
-  lisa_urban[[yr]]  <- calc_lisa(focus_hex, v[focus_idx], as.integer(yr), "urban_focus_58hex_exploratory")
-
-  # Tables
-  write.csv(st_drop_geometry(select(lisa_county[[yr]], -quadrant)),
-            file.path(out_annual, sprintf("Kent_6km_full_county_LISA_%s.csv", yr)), row.names = FALSE)
-  write.csv(st_drop_geometry(select(lisa_urban[[yr]], -quadrant)),
-            file.path(out_annual, sprintf("Kent_6km_urban_focus_58hex_LISA_%s.csv", yr)), row.names = FALSE)
-
-  # Maps (the Urban 58 LISA maps become urban58_YYYY.png in the report)
-  ggsave(file.path(out_annual, sprintf("Kent_6km_full_county_LISA_%s.png", yr)),
-         lisa_map(lisa_county[[yr]], kent, paste("Kent County LISA, August", yr)),
-         width = 9, height = 7.5, dpi = 240, bg = "white")
-  ggsave(file.path(out_annual, sprintf("Kent_6km_urban_focus_58hex_LISA_%s.png", yr)),
-         lisa_map(lisa_urban[[yr]], focus_area, paste("Urban 58 LISA, August", yr)),
-         width = 9, height = 7.5, dpi = 240, bg = "white")
-  ggsave(file.path(out_annual, sprintf("Kent_6km_counts_%s.png", yr)),
-         count_map(clip_to(mutate(hex_all, bee_count = v), kent), kent,
-                   paste("Kent bee reports, August", yr), max_count),
-         width = 9, height = 7.5, dpi = 240, bg = "white")
-  ggsave(file.path(out_annual, sprintf("Kent_6km_urban_focus_counts_%s.png", yr)),
-         count_map(mutate(focus_hex, bee_count = v[focus_idx]), focus_area,
-                   paste("Urban 58 bee reports, August", yr), max_count),
-         width = 9, height = 7.5, dpi = 240, bg = "white")
-}
-
-# The 2025 county LISA is also the single-year baseline
-write.csv(st_drop_geometry(select(lisa_county[["2025"]], -quadrant)),
-          file.path(out_2025, "Kent_hex_6km_LISA.csv"), row.names = FALSE)
-ggsave(file.path(out_2025, "Kent_hex_6km_LISA.png"),
-       lisa_map(lisa_county[["2025"]], kent, "Kent: exploratory LISA, 6 km hexagons (August 2025)"),
-       width = 9, height = 7.5, dpi = 260, bg = "white")
-```
-
-```{r annual-tables}
-summary_table <- data.frame(
-  year              = years,
-  observed_reports  = sapply(counts_by_year, sum),
-  hex_cells         = nrow(hex_all),
-  zero_cells        = sapply(counts_by_year, function(v) sum(v == 0)),
-  max_cell_count    = sapply(counts_by_year, max),
-  average_all_cells = sapply(counts_by_year, mean),
-  nonzero_cells     = sapply(counts_by_year, function(v) sum(v > 0)),
-  urban_focus_reports       = sapply(counts_by_year, function(v) sum(v[focus_idx])),
-  urban_focus_nonzero_cells = sapply(counts_by_year, function(v) sum(v[focus_idx] > 0)))
-write.csv(summary_table, file.path(out_annual, "year_summary.csv"), row.names = FALSE)
-
-# Counts for every cell and year, plus year-to-year change (read by the report)
-per_hex <- data.frame(cell_id = hex_all$cell_id,
-                      in_urban_focus = hex_all$cell_id %in% focus_ids,
-                      count_2023 = counts_by_year[["2023"]],
-                      count_2024 = counts_by_year[["2024"]],
-                      count_2025 = counts_by_year[["2025"]]) %>%
-  mutate(delta_2024_minus_2023 = count_2024 - count_2023,
-         delta_2025_minus_2024 = count_2025 - count_2024)
-write.csv(per_hex, file.path(out_annual, "per_hex_counts_and_changes.csv"), row.names = FALSE)
-
-# Which cells were High-High in each year
-hh_table <- function(results, cells) {
-  data.frame(cell_id = cells$cell_id,
-             HH_2023 = results[["2023"]]$LISA == "High-High",
-             HH_2024 = results[["2024"]]$LISA == "High-High",
-             HH_2025 = results[["2025"]]$LISA == "High-High")
-}
-write.csv(hh_table(lisa_county, hex_all), file.path(out_annual, "high_high_by_year.csv"), row.names = FALSE)
-write.csv(hh_table(lisa_urban, focus_hex), file.path(out_annual, "urban_focus_high_high_by_year.csv"),
-          row.names = FALSE)
-
-# Send the annual results straight to the report: Table 4 and the three Urban 58 LISA maps
-report_annual <- data.frame(
-  year               = years,
-  county_reports     = sapply(lisa_county, function(d) sum(d$bee_count)),
-  Urban58_reports    = sapply(lisa_urban, function(d) sum(d$bee_count)),
-  Urban58_zero_cells = sapply(lisa_urban, function(d) sum(d$bee_count == 0)),
-  county_BH_HH       = sapply(lisa_county, function(d) sum(d$LISA == "High-High")),
-  Urban58_BH_HH      = sapply(lisa_urban, function(d) sum(d$LISA == "High-High")))
-write.csv(report_annual, file.path(report_data, "local_original_annual.csv"), row.names = FALSE)
-
-for (yr in as.character(years)) {
-  file.copy(file.path(out_annual, sprintf("Kent_6km_urban_focus_58hex_LISA_%s.png", yr)),
-            file.path(asset_dir, sprintf("urban58_%s.png", yr)), overwrite = TRUE)
-}
-```
-
-```{r T3, echo=FALSE}
-summary_table %>%
-  select(year, observed_reports, zero_cells, max_cell_count, urban_focus_reports, urban_focus_nonzero_cells) %>%
-  kableExtra::kable(digits = 2,
-    col.names = c("Year", "County records", "County zero cells", "Max per cell",
-                  "Urban 58 records", "Urban 58 cells with records"),
-    caption = "August records per year, whole county (95 cells) and Urban 58")
-```
-
-```{r T4, echo=FALSE}
-bind_rows(lapply(c(lisa_county, lisa_urban), st_drop_geometry)) %>%
-  mutate(Area = ifelse(analysis == "full_county", "County (95)", "Urban 58")) %>%
-  count(Area, year, LISA) %>%
-  pivot_wider(names_from = LISA, values_from = n, values_fill = 0) %>%
-  kableExtra::kable(caption = "LISA categories by year and study area (BH-adjusted p < 0.05)")
-```
-
-```{r countmaps, echo=FALSE, fig.width=10, fig.height=4, fig.cap="August bee reports per 6 km hexagon in 2023, 2024 and 2025, on the same color scale."}
-bind_rows(lapply(as.character(years), function(yr)
-  clip_to(mutate(hex_all, bee_count = counts_by_year[[yr]], year = yr), kent))) %>%
-  ggplot() +
-  geom_sf(aes(fill = bee_count), color = "white", linewidth = 0.2) +
-  scale_fill_gradient(low = "#ecf2eb", high = "#24734f", name = "Reports") +
-  facet_wrap(~year) +
-  theme_void()
-```
-
-```{r lisamaps, echo=FALSE, fig.width=10, fig.height=4, fig.cap=sprintf("County-wide LISA for each August (999 permutations, BH-adjusted p < 0.05). High-High cells in 2023, 2024 and 2025: %s.", paste(sapply(lisa_county, function(d) sum(d$LISA == 'High-High')), collapse = ', '))}
-bind_rows(lapply(lisa_county, function(d) clip_to(d, kent))) %>%
-  mutate(LISA = factor(LISA, levels = names(lisa_colors))) %>%
-  ggplot() +
-  geom_sf(aes(fill = LISA), color = "white", linewidth = 0.2) +
-  scale_fill_manual(values = lisa_colors, drop = FALSE, name = "Local Moran") +
-  facet_wrap(~year) +
-  theme_void()
-```
-
-# 4. Pooled LISA in Urban 58, August 2023–2025
-
-Single Augusts have few records per cell, so here the three Augusts are
-added together and tested once. Both unadjusted and BH-adjusted results
-are saved so they are not confused.
-
-```{r pooled-lisa}
-pooled_urban <- calc_lisa(focus_hex, pooled[focus_idx], NA, "urban58_pooled", seed = 543) %>%
-  mutate(LISA_unadjusted = ifelse(p_perm < 0.05, quadrant, "Not significant"),
-         LISA_BH = LISA)
-
-# 412
-sum(pooled_urban$bee_count)
-
-pooled_urban %>%
-  st_drop_geometry() %>%
-  select(cell_id, bee_count, local_I, p_perm, p_BH, LISA_unadjusted, LISA_BH) %>%
-  write.csv(file.path(out_annual, "Kent_Urban58_LISA_Pooled_2023_2025.csv"), row.names = FALSE)
-```
-
-```{r T5, echo=FALSE}
-pooled_urban %>%
-  st_drop_geometry() %>%
-  count(LISA_unadjusted, name = "Cells") %>%
-  kableExtra::kable(col.names = c("LISA category (unadjusted p < 0.05)", "Cells"),
-                    caption = sprintf("Pooled August 2023–2025 LISA in Urban 58. Cells significant after BH adjustment: %d.",
-                                      sum(pooled_urban$p_BH < 0.05)))
-```
-
-```{r pooledmap, echo=FALSE, fig.width=8, fig.height=7, fig.cap=sprintf("Pooled August 2023–2025 bee reports in Urban 58 (n = %d). Colored outlines mark cells with unadjusted p < 0.05; %d cells remain significant after BH adjustment.", sum(pooled_urban$bee_count), sum(pooled_urban$p_BH < 0.05))}
-p_pooled <- ggplot() +
-  geom_sf(data = pooled_urban, aes(fill = bee_count), color = "grey75", linewidth = 0.35) +
-  geom_sf(data = filter(pooled_urban, LISA_unadjusted != "Not significant"),
-          aes(color = LISA_unadjusted), fill = NA, linewidth = 1.3) +
-  scale_fill_gradient(low = "#EDF3ED", high = "#176B3A", transform = "sqrt",
-                      breaks = c(0, 5, 10, 20, 40, 80), name = "Bee reports") +
-  scale_color_manual(values = c("High-High" = "#C23B42", "Low-Low" = "#2C7FB8",
-                                "High-Low" = "#F28E2B", "Low-High" = "#7A3E9D"),
-                     name = "LISA type") +
-  ggtitle("Urban 58: pooled bee reports, August 2023–2025") +
-  theme_void()
-
-p_pooled
-ggsave(file.path(out_annual, "Kent_Urban58_Pooled_AllLISA.png"), p_pooled,
-       width = 11, height = 9, dpi = 200, bg = "white")
-```
-
-# 5. Global Moran's I
-
-Global Moran's I asks whether similar counts cluster *anywhere* in a
-study area; LISA then asks *where*. We test every map that has a LISA,
-with the same weights. `moran.mc()` compares the observed I with 999
-random rearrangements of the counts. The test is one-sided because we are
-looking for clustering, and 0.001 is the smallest possible p-value.
+We tested each map for global spatial autocorrelation with Moran’s I (Moran, 1950), using queen-contiguity, row-standardized weights, 999 permutations, and a one-sided test for positive auto-correlation. Moran's I gives us insight into whether nearby areas have similar attributes. We are interested in understanding whether a cell with many bee observations tends to be near other cells with many reports. 
 
 ```{r global-moran}
 areas <- list(County = seq_len(nrow(hex_all)), Urban58 = focus_idx, Interior30 = interior_idx)
@@ -617,7 +290,7 @@ write.csv(moran_results, file.path(out_moran, "global_moran_summary.csv"), row.n
 write.csv(moran_results, file.path(report_data, "local_global_moran.csv"), row.names = FALSE)
 ```
 
-```{r T6, echo=FALSE}
+```{r moran-table, echo=FALSE}
 moran_results %>%
   select(area, window, n_cells, reports, moran_I, expected_I, p_value) %>%
   kableExtra::kable(digits = 3,
@@ -625,70 +298,134 @@ moran_results %>%
     caption = "Global Moran's I for each map with a LISA (999 permutations, one-sided)")
 ```
 
-# 6. Density maps
+Global Moran's I was positive and significant for every map (p <= 0.007): cells with many reports tend to sit near other cells with many reports. Clustering was strong in August 2025 (I = 0.59 county-wide), moderate in 2023 and the pooled maps (I = 0.25–0.36), and weak in 2024 (I = 0.04–0.06).
 
-Raw counts make edge hexagons look emptier than they are, because part
-of each edge cell lies outside the county. Here each count is divided by
-the cell's area **inside** Kent, giving records per km².
+## Local Indicator of Spatial Autocorrelation
 
-```{r density}
-clipped <- clip_to(hex_all, kent) %>%
-  mutate(area_km2 = as.numeric(st_area(.)) / 1e6)
-urban_outline <- st_union(filter(clipped, cell_id %in% focus_ids))
+Since we detected spatial autocorrelation, we wanted to determine where the autocorrelation is the strongest within Kent County. We thought it might be near Grand Rapids based on our EDA, but we confirmed through using LISA. Each year in the 2023-2025 window is tested twice: for the whole county (95 cells) and for Urban 58. Additionally, we employed Benjamini-Hochberg correction method to ensure our p-values were not showing significance by chance. 
 
-annual_density <- bind_rows(lapply(names(counts_by_year), function(yr) {
-  clipped %>%
-    mutate(records = counts_by_year[[yr]][cell_id],
-           density = records / area_km2,
-           panel   = sprintf("August %s (%d records)", yr, sum(counts_by_year[[yr]])))
-}))
+```{r lisa-function}
+lisa_colors <- c("High-High" = "#b3474b", "Low-Low" = "#4676a8", "High-Low" = "#d69a59",
+                 "Low-High" = "#7caf93", "Not significant" = "#e0e3e3")
 
-pooled_density <- clipped %>%
-  mutate(records = pooled[cell_id],
-         density = records / area_km2)
+# Local Moran's I for one set of counts: queen neighbors, 999 permutations, BH-adjusted p
+calc_lisa <- function(grid, x, yr, label, seed = 2026) {
+  w <- nb2listw(poly2nb(grid, queen = TRUE), style = "W")
+
+  set.seed(seed)
+  lisa <- localmoran_perm(x, w, nsim = nsim, alternative = "two.sided", iseed = seed)
+
+  grid %>%
+    mutate(bee_count = x,
+           local_I   = lisa[, "Ii"],
+           p_perm    = lisa[, "Pr(z != E(Ii)) Sim"],
+           p_BH      = p.adjust(p_perm, method = "BH"),
+           quadrant  = as.character(attr(lisa, "quadr")$mean),
+           LISA      = ifelse(p_BH < 0.05, quadrant, "Not significant"),
+           year      = yr,
+           analysis  = label)
+}
+
+# Map a list of LISA results, one panel per year
+lisa_map <- function(results, outline) {
+  d <- bind_rows(lapply(results, clip_to, outline = outline)) %>%
+    mutate(LISA = factor(LISA, levels = names(lisa_colors)))
+
+  ggplot() +
+    geom_sf(data = d, aes(fill = LISA), color = "white", linewidth = 0.3) +
+    geom_sf(data = outline, fill = NA, color = "#263f4c", linewidth = 0.6) +
+    scale_fill_manual(values = lisa_colors, drop = FALSE, name = "Local Moran") +
+    facet_wrap(~year) +
+    theme_void()
+}
 ```
 
-```{r densitymaps, fig.width=10, fig.height=4.5, fig.cap="Density of August bee records (records per km² of each hexagon's area inside Kent County) for 2023, 2024 and 2025, on the same color scale. The palest cells had no records."}
-p_density <- ggplot(annual_density) +
-  geom_sf(aes(fill = density), color = "white", linewidth = 0.25) +
-  geom_sf(data = kent, fill = NA, color = "#202020", linewidth = 0.6) +
-  scale_fill_gradient(low = "#F2F5EF", high = "#0F5A32", trans = "sqrt", name = "Records per km²") +
-  facet_wrap(~panel, nrow = 1) +
-  theme_void() +
-  theme(legend.position = "bottom")
+```{r annual-lisa}
+# Run LISA for each year, for the whole county and for Urban 58
+lisa_county <- setNames(lapply(years, function(yr)
+  calc_lisa(hex_all, counts_by_year[[as.character(yr)]], yr, "full_county")), years)
 
-p_density
-ggsave(file.path(asset_dir, "density_annual_county.png"), p_density,
-       width = 12, height = 6.5, dpi = 200, bg = "white")
+lisa_urban <- setNames(lapply(years, function(yr)
+  calc_lisa(focus_hex, counts_by_year[[as.character(yr)]][focus_idx], yr, "urban58")), years)
+
+# Save every cell, year and area in one table
+bind_rows(lapply(c(lisa_county, lisa_urban), st_drop_geometry)) %>%
+  select(-quadrant) %>%
+  write.csv(file.path(out_annual, "annual_LISA_results.csv"), row.names = FALSE)
 ```
 
-```{r densitypooled, fig.width=7, fig.height=7, fig.cap=sprintf("Density of pooled August 2023–2025 bee records (n = %d). The red outline is the Urban 58 study area.", sum(pooled))}
-p_density_pooled <- ggplot(pooled_density) +
-  geom_sf(aes(fill = density), color = "white", linewidth = 0.25) +
-  geom_sf(data = urban_outline, fill = NA, color = "#C23B42", linewidth = 0.9) +
-  geom_sf(data = kent, fill = NA, color = "#202020", linewidth = 0.6) +
-  scale_fill_gradient(low = "#F2F5EF", high = "#0F5A32", trans = "sqrt", name = "Records per km²") +
+```{r county-lisa-maps, fig.width=10, fig.height=4, fig.cap="Kent County LISA for each August (2023-2025) (999 permutations, BH-adjusted p < 0.05)."}
+p_county <- lisa_map(lisa_county, kent)
+p_county
+ggsave(file.path(out_annual, "county_LISA_2023_2025.png"), p_county,
+       width = 12, height = 5, dpi = 200, bg = "white")
+```
+
+```{r urban-lisa-maps, fig.width=10, fig.height=4, fig.cap="Urban 58 LISA for each August (2023-2025) (999 permutations, BH-adjusted p < 0.05)"}
+p_urban <- lisa_map(lisa_urban, focus_area)
+p_urban
+ggsave(file.path(out_annual, "urban58_LISA_2023_2025.png"), p_urban,
+       width = 12, height = 5, dpi = 200, bg = "white")
+
+# The report shows each year's Urban 58 map on its own
+for (yr in names(lisa_urban)) {
+  ggsave(file.path(asset_dir, sprintf("urban58_%s.png", yr)), lisa_map(lisa_urban[yr], focus_area),
+         width = 9, height = 7.5, dpi = 240, bg = "white")
+}
+```
+Across August 2023–2025, only August 2025 had cells (5) that were High–High county-wide, all in the Grand Rapids metropolitan core. In 2023 and 2024, counts were still clustered at the county scale (global Moran's I, p <= 0.007), but no individual cell carried strong enough evidence to pass BH adjustment. The 2025 clusters coincide with the largest number of records (208, compared with 95 in 2023 and 116 in 2024) and the strongest global clustering (I = 0.59). This raises the question of why High–High cells appear only in 2025: more records give the test more power to detect local clusters, so the difference may reflect increased reporting in Grand Rapids rather than a change in where bees are. We investigated this further below.
+
+### Pooled LISA in Urban 58, August 2023–2025
+
+To try and gain a better picture of the spatial-temporal relationship, we combined all of the Augusts together and ran LISA analysis on the pooled observations. 
+
+```{r pooled-lisa}
+pooled_urban <- calc_lisa(focus_hex, pooled[focus_idx], NA, "urban58_pooled", seed = 543) %>%
+  mutate(LISA_unadjusted = ifelse(p_perm < 0.05, quadrant, "Not significant"),
+         LISA_BH = LISA)
+
+# 412
+sum(pooled_urban$bee_count)
+
+pooled_urban %>%
+  st_drop_geometry() %>%
+  select(cell_id, bee_count, local_I, p_perm, p_BH, LISA_unadjusted, LISA_BH) %>%
+  write.csv(file.path(out_annual, "Kent_Urban58_LISA_Pooled_2023_2025.csv"), row.names = FALSE)
+```
+
+```{r pooled-table, echo=FALSE}
+pooled_urban %>%
+  st_drop_geometry() %>%
+  count(LISA_unadjusted, name = "Cells") %>%
+  kableExtra::kable(col.names = c("LISA category (unadjusted p < 0.05)", "Cells"),
+                    caption = sprintf("Pooled August 2023–2025 LISA in Urban 58. Cells significant after BH adjustment: %d.",
+                                      sum(pooled_urban$p_BH < 0.05)))
+```
+
+```{r pooledmap, echo=FALSE, fig.width=8, fig.height=7, fig.cap=sprintf("Pooled August 2023–2025 bee reports in Urban 58 (n = %d). Colored outlines mark cells with unadjusted p < 0.05; %d cells remain significant after BH adjustment.", sum(pooled_urban$bee_count), sum(pooled_urban$p_BH < 0.05))}
+p_pooled <- ggplot() +
+  geom_sf(data = pooled_urban, aes(fill = bee_count), color = "grey75", linewidth = 0.35) +
+  geom_sf(data = filter(pooled_urban, LISA_unadjusted != "Not significant"),
+          aes(color = LISA_unadjusted), fill = NA, linewidth = 1.3) +
+  scale_fill_gradient(low = "#EDF3ED", high = "#176B3A", transform = "sqrt",
+                      breaks = c(0, 5, 10, 20, 40, 80), name = "Bee reports") +
+  scale_color_manual(values = c("High-High" = "#C23B42", "Low-Low" = "#2C7FB8",
+                                "High-Low" = "#F28E2B", "Low-High" = "#7A3E9D"),
+                     name = "LISA type") +
+  ggtitle("Urban 58: pooled bee reports, August 2023–2025") +
   theme_void()
 
-p_density_pooled
-ggsave(file.path(asset_dir, "density_pooled_urban58.png"), p_density_pooled,
-       width = 8, height = 8.5, dpi = 200, bg = "white")
+p_pooled
+ggsave(file.path(out_annual, "Kent_Urban58_Pooled_AllLISA.png"), p_pooled,
+       width = 11, height = 9, dpi = 200, bg = "white")
 ```
+Pooling the three Augusts (412 records in Urban 58) produced 6 High–High and 4 Low–Low cells at unadjusted p < 0.05, but none remained significant after BH adjustment. The High–High cells fall in the Grand Rapids metropolitan core, consistent with the 2025 annual clusters, while the Low–Low cells lie toward the less developed edge of Urban 58, where both the cells and their neighbors had below-average report counts. Because these patterns do not survive correction for 58 tests, we are treating them as exploratory.
 
-# 7. Observer check
+# 4. Observer check
 
-The pooled August 2016–2026 LISA found one High–High cell (cell 38, 122
-reports) and two Low–Low cells (40 and 46) in Interior 30. Here we ask
-whether cell 38 stands out because one or a few people report a lot of
-bees there.
+To understand what drives these patterns, we tested whether a few observers account for a large share of reports in particular cells. If one active observer lives or regularly walks in a cell, that cell could show many reports simply because of where that person spends time, not because bees are more common there.
 
-The 16 November download has no observer column, so we download the
-same records again from the iNaturalist API with each observer's
-username. The filters match `python/download_kent_bees_2023_2024.py`
-(research grade, with photos, Kent bounding box, then clipped to the
-county). The download runs once and is saved to `obs_cache`, which is in
-a Git-ignored folder because it contains usernames. Delete that file to
-download again.
+We downloaded the same August 2016–2026 records again from the iNaturalist API, this time keeping each observer's username. The filters match `python/download_kent_bees.py`: research-grade records with photos, queried within Kent County's bounding box and then clipped to the county boundary. 
 
 ```{r observer-download}
 obs_dir   <- here("data", "pilot_inputs_aug2016_2026")
@@ -697,9 +434,6 @@ dir.create(obs_dir, recursive = TRUE, showWarnings = FALSE)
 
 obs_years <- 2016:2026
 taxa <- c("47219" = "Apis mellifera", "118970" = "Bombus impatiens", "51110" = "Xylocopa virginica")
-
-# How many of cell 38's top observers to remove in the last test
-top_n_drop <- 1
 
 # One page of results from the iNaturalist API
 get_page <- function(query) {
@@ -745,46 +479,49 @@ if (file.exists(obs_cache)) {
 }
 ```
 
+Here we clean the observers download, keep records inside Interior 30 with their cell IDs, and anonymize usernames.
+
 ```{r observer-assign}
 interior_hex <- hex_all[interior_idx, ]
 
-# should be 13 18 19 24 25 26 30 31 32 33 37 38 39 40 41 43 44 45 46 47 50 51 52 53 56 57 58 59 63 64
-interior_hex$cell_id
+all(interior_hex$cell_id == c(13, 18, 19, 24, 25, 26, 30, 31, 32, 33, 37, 38, 39, 40, 41,
+                              43, 44, 45, 46, 47, 50, 51, 52, 53, 56, 57, 58, 59, 63, 64))
 
-# Clean, keep August 2016-2026, clip to Kent, and assign to Interior 30 cells
+# Records with coordinates, as points inside Kent
+# (the API query already limited them to August 2016-2026)
 obs_pts <- obs_raw %>%
   distinct(uuid, .keep_all = TRUE) %>%
   filter(is.finite(longitude), is.finite(latitude)) %>%
   mutate(date = as.Date(substr(observed_on, 1, 10))) %>%
-  filter(format(date, "%m") == "08", as.integer(format(date, "%Y")) %in% obs_years) %>%
   st_as_sf(coords = c("longitude", "latitude"), crs = 4326) %>%
   st_transform(5070) %>%
   st_filter(kent)
 
-obs_pts$cell_id <- interior_hex$cell_id[sapply(st_intersects(obs_pts, interior_hex), function(i) i[1])]
-obs <- obs_pts %>% st_drop_geometry() %>% filter(!is.na(cell_id))
+# Keep records inside Interior 30 and attach their cell ID
+# (a point on a shared border keeps only its first cell)
+obs <- obs_pts %>%
+  st_join(interior_hex, left = FALSE) %>%
+  st_drop_geometry() %>%
+  distinct(uuid, .keep_all = TRUE)
 
-# the report had 782 and 619; small differences are expected because
+# The report had 782 and 619; small differences are expected because
 # iNaturalist records are added and re-identified after 16 November 2026
 c(county = nrow(obs_pts), interior30 = nrow(obs))
 
 # Replace usernames with "Observer 01", "Observer 02"... (01 = most reports)
-rank <- names(sort(table(obs$user_login), decreasing = TRUE))
-obs <- obs %>% mutate(observer = sprintf("Observer %02d", match(user_login, rank)))
+observer_order <- names(sort(table(obs$user_login), decreasing = TRUE))
+obs <- obs %>% mutate(observer = sprintf("Observer %02d", match(user_login, observer_order)))
 ```
 
-### Who reports in each cell
+## Who reports in each cell
 
 ```{r observer-by-cell}
 by_cell <- obs %>%
   group_by(cell_id) %>%
-  summarise(reports        = n(),
-            observers      = n_distinct(user_login),
-            observer_days  = n_distinct(user_login, date),
-            top_observer   = names(which.max(table(observer))),
-            top_share      = round(max(table(observer)) / n(), 2),
-            top3_share     = round(sum(head(sort(table(observer), decreasing = TRUE), 3)) / n(), 2),
-            obscured_share = round(mean(obscured), 2)) %>%
+  summarise(reports    = n(),
+            observers  = n_distinct(user_login),
+            top_share  = round(max(table(observer)) / n(), 2),
+            top3_share = round(sum(head(sort(table(observer), decreasing = TRUE), 3)) / n(), 2)) %>%
   right_join(data.frame(cell_id = interior_hex$cell_id), by = "cell_id") %>%
   arrange(cell_id)
 write.csv(by_cell, file.path(out_obs, "observer_by_cell.csv"), row.names = FALSE)
@@ -792,75 +529,87 @@ write.csv(by_cell, file.path(out_obs, "observer_by_cell.csv"), row.names = FALSE
 c38 <- obs %>% filter(cell_id == 38)
 c38_tab <- c38 %>%
   group_by(observer) %>%
-  summarise(reports = n(),
-            share   = round(n() / nrow(c38), 3),
-            years_active = paste(sort(unique(format(date, "%Y"))), collapse = ","),
-            days    = n_distinct(date)) %>%
+  summarise(reports      = n(),
+            share        = round(n() / nrow(c38), 3),
+            years_active = paste(sort(unique(format(date, "%Y"))), collapse = ",")) %>%
   arrange(desc(reports))
 write.csv(c38_tab, file.path(out_obs, "cell38_observers.csv"), row.names = FALSE)
 ```
 
-```{r T7, echo=FALSE}
+```{r c38-table, echo=FALSE}
 kableExtra::kable(head(c38_tab, 10),
-  col.names = c("Observer", "Reports", "Share", "Years active", "Days"),
+  col.names = c("Observer", "Reports", "Share", "Years active"),
   caption = sprintf("Top observers in cell 38 (%d reports from %d observers)", nrow(c38), nrow(c38_tab)))
 ```
 
-```{r T8, echo=FALSE}
+One observer made `r c38_tab$reports[1]` of the `r nrow(c38)` reports in cell 38
+(`r round(100 * c38_tab$share[1])`%), the Interior 30 cell with the most reports.
+
+```{r observer-cells-table, echo=FALSE}
 by_cell %>%
-  filter(cell_id %in% c(38, 40, 46) | top_share >= 0.5 & reports >= 5) %>%
-  select(cell_id, reports, observers, observer_days, top_share, top3_share) %>%
-  kableExtra::kable(col.names = c("Cell", "Reports", "Observers", "Observer-days", "Top share", "Top-3 share"),
-                    caption = "Cells 38, 40 and 46, plus any cell where one observer made at least half of 5+ reports")
+  filter(cell_id == 38 | (top_share >= 0.5 & reports >= 5)) %>%
+  select(cell_id, reports, observers, top_share, top3_share) %>%
+  kableExtra::kable(col.names = c("Cell", "Reports", "Observers", "Top share", "Top-3 share"),
+                    caption = "Cell 38 and other Interior 30 cells where one observer made at least half of 5 or more reports")
 ```
 
-### Does cell 38 stay High–High?
+We then checked the other Interior 30 cells and found
+`r sum(by_cell$top_share >= 0.5 & by_cell$reports >= 5, na.rm = TRUE)` cells where a
+single observer made at least half of the reports (among cells with five or more reports).
 
-We rerun the pooled 2016–2026 LISA in Interior 30 with `calc_lisa()` and
-four versions of the count:
-
-- **reports**: every record (should roughly match Table 6 of the report)
-- **observer_days**: one per person per day per cell
-- **observers**: number of different people in the cell
-- **drop_top_cell38**: every record except those of cell 38's top
-  observer(s), removed everywhere
-
-If cell 38 stays High–High in all four, the cluster is not caused by one
-person or one busy outing.
-
-```{r observer-lisa}
-# Count per Interior 30 cell (zeros kept)
-count_by <- function(d) as.numeric(table(factor(d$cell_id, levels = interior_hex$cell_id)))
-
-drop_users <- c38$user_login[c38$observer %in% head(c38_tab$observer, top_n_drop)]
-
-obs_counts <- list(
-  reports         = count_by(obs),
-  observer_days   = count_by(distinct(obs, user_login, date, cell_id)),
-  observers       = count_by(distinct(obs, user_login, cell_id)),
-  drop_top_cell38 = count_by(filter(obs, !user_login %in% drop_users)))
-
-lisa_tests <- bind_rows(lapply(names(obs_counts), function(nm) {
-  calc_lisa(interior_hex, obs_counts[[nm]], NA, nm) %>%
-    st_drop_geometry() %>%
-    select(test = analysis, cell_id, value = bee_count, p = p_perm, p_BH, LISA_BH = LISA)
-}))
-write.csv(lisa_tests, file.path(out_obs, "lisa_sensitivity.csv"), row.names = FALSE)
-```
-
-# 8. Discussion and Conclusions
+# 5. Discussion and Conclusions
 
 Our results describe the behavior of iNaturalist users in Kent County more than the true spatial distribution of bee species. In cell 38, a Grand Rapids suburb with the most reports in Interior 30, one observer contributed 54% of all observations, which affects the local clustering detected there. This matches Dimson and Gillespie (2023), who found that most of their iNaturalist records came from a small number of highly active users. It is also a caution for researchers using iNaturalist data: citizen-science records can carry spatial and temporal biases that need to be understood before analysis (Di Cecco et al., 2021). Although we were unable to address our conservation concerns for bees, we were able to identify a flaw in data collected not using traditional scientific methods. 
 
-## Limitations and Future ResearchLimitations
+## Limitations
 
 Initially, we wanted to do a statewide analysis, but iNaturalist records were too sparse, so we decided to focus only on Kent County.
 The main limitation is that records reflect where people report, not where bees are. 
-Future Research
+
+## Future Research
+
 If we had more time, we would conduct the analysis correcting observer effort, such as counting observer days.
 Apply the analysis at a larger scale, multiple counties, or ideally, all of Michigan. 
 Test whether High-High and Low-Low cells differ across land cover compositions.
 
+
+# 6. AI Disclaimer
+
+We used AI tools (ChatGPT, OpenAI; Claude, Anthropic) to support the coding in this project. They helped merge our separate analysis scripts into a single R Markdown workflow, debug R code, and recommend R functions and coding approaches. We reviewed, tested and edited all AI-assisted code before use. All interpretations of the results and all statistical analysis decisions, including the study areas, the grid, the spatial tests and the multiple-testing correction, were our own, and the team is responsible for the final work.
+
+# References
+
+Anselin, L. (1995). Local indicators of spatial association-LISA. *Geographical Analysis, 27*(2), 93-115. <https://doi.org/10.1111/j.1538-4632.1995.tb00338.x>
+
+Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *Journal of the Royal Statistical Society: Series B, 57*(1), 289-300. <https://doi.org/10.1111/j.2517-6161.1995.tb02031.x>
+
+Brown, E. D., & Williams, B. K. (2019). The potential for citizen science to produce reliable and useful information in ecology. *Conservation Biology, 33*(3), 561-569. <https://doi.org/10.1111/cobi.13223>
+
+Cane, J. H. (2001). Habitat fragmentation and native bees: A premature verdict? *Conservation Ecology, 5*(1), Article 3. <http://www.jstor.org/stable/26271798>
+
+Di Cecco, G. J., Barve, V., Belitz, M. W., Stucky, B. J., Guralnick, R. P., & Hurlbert, A. H. (2021). Observing the observers: How participants contribute data to iNaturalist and implications for biodiversity science. *BioScience, 71*(11), 1179-1188. <https://doi.org/10.1093/biosci/biab093>
+
+Dimson, M., & Gillespie, T. W. (2023). Who, where, when: Observer behavior influences spatial and temporal patterns of iNaturalist participation. *Applied Geography, 153*, Article 102916. <https://doi.org/10.1016/j.apgeog.2023.102916>
+
+Gao, P., Kupfer, J. A., Guo, D., & Lei, T. L. (2013). Identifying functionally connected habitat compartments with a novel regionalization technique. *Landscape Ecology, 28*(10), 1949-1959. <https://doi.org/10.1007/s10980-013-9938-1>
+
+Griffin, S. R., & Haddad, N. M. (2021). Connectivity and edge effects increase bee colonization in an experimentally fragmented landscape. *Ecography, 44*(6), 919-927. <https://doi.org/10.1111/ecog.05299>
+
+Kindlmann, P., & Burel, F. (2008). Connectivity measures: A review. *Landscape Ecology, 23*(8), 879-890. <https://doi.org/10.1007/s10980-008-9245-4>
+
+Markovits, C. M., Dorian, N. N., & Crone, E. E. (2025). Roads are partial barriers to foraging solitary bees in an urban landscape. *Oecologia, 207*(1), Article 7. <https://doi.org/10.1007/s00442-024-05652-6>
+
+Moran, P. A. P. (1950). Notes on continuous stochastic phenomena. *Biometrika, 37*(1/2), 17-23. <https://doi.org/10.2307/2332142>
+
+Phillips, S. J., Anderson, R. P., & Schapire, R. E. (2006). Maximum entropy modeling of species geographic distributions. *Ecological Modelling, 190*(3-4), 231-259. <https://doi.org/10.1016/j.ecolmodel.2005.03.026>
+
+Spanowicz, A. G., & Jaeger, J. A. G. (2019). Measuring landscape connectivity: On the importance of within-patch connectivity. *Landscape Ecology, 34*(10), 2261-2278. <https://doi.org/10.1007/s10980-019-00881-0>
+
+Wade, A. A., McKelvey, K. S., & Schwartz, M. K. (2015). *Resistance-surface-based wildlife conservation connectivity modeling: Summary of efforts in the United States and guide for practitioners* (General Technical Report RMRS-GTR-333). U.S. Department of Agriculture, Forest Service, Rocky Mountain Research Station. <https://www.fs.usda.gov/rm/pubs/rmrs_gtr333.pdf>
+
+Wan, H., Yoon, J., Srikrishnan, V., Daniel, B., & Judi, D. (2022). Landscape metrics regularly outperform other traditionally-used ancillary datasets in dasymetric mapping of population. *Computers, Environment and Urban Systems, 99*, Article 101899. <https://doi.org/10.1016/j.compenvurbsys.2022.101899>
+
+Weber, M., Diekotter, T., Dietzsch, A. C., Erler, S., Greil, H., Jutte, T., Krahner, A., & Pistorius, J. (2023). Urban wild bees benefit from flower-rich anthropogenic land use depending on bee trait and scale. *Landscape Ecology, 38*, 2981-2999. <https://doi.org/10.1007/s10980-023-01755-2>
 
 
 ```{r checking R version}
