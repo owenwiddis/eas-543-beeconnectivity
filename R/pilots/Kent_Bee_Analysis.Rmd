@@ -24,7 +24,7 @@ xfun::pkg_attach(c("sf", "dplyr", "tidyr", "ggplot2", "spdep", "jsonlite", "kabl
 
 ### Data descriptions
 
-All inputs are kept out of GitHub. A zipped copy of `data/pilot_inputs/` is on the team Google Drive: [LINK]
+All inputs are kept out of GitHub. A zipped copy of `data/pilot_inputs/` and `data/pilot_inputs_aug2016_2026/` is on the team Google Drive: <https://drive.google.com/file/d/1wdEJ49d7pKM5xk0I4L9-hUy3slwpSxWJ/view?usp=drive_link>
 
 **iNaturalist reports of three bee species.** iNaturalist is a community-based
 nonprofit platform where people record observations of plants, animals, fungi
@@ -74,23 +74,19 @@ years <- 2023:2025
 # main hexagon width in meters
 hex_width <- 6000
 
-# widths for the scale check
-# hex_sizes <- c(4000, 6000, 8000)
-
 # permutations for LISA and global Moran's I
 nsim <- 999
 
 ```
 
-```{r diectories}
+```{r directories}
 data_dir    <- here("data", "pilot_inputs")
-out_2025    <- here("outputs", "figures", "kent_2025_08")
 out_annual  <- here("outputs", "figures", "kent_2023_2025")
 out_moran   <- here("outputs", "figures", "global_moran")
 out_obs     <- here("outputs", "figures", "observer_check")
 asset_dir   <- here("reports", "kent_report", "assets")
 report_data <- here("reports", "kent_report", "data")
-for (d in c(out_2025, out_annual, out_moran, out_obs)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+for (d in c(out_annual, out_moran, out_obs)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
 ```
 
 # 1. Load data and explore
@@ -116,7 +112,7 @@ points_by_year <- setNames(lapply(years, read_year), years)
 
 ### Records by year and species
 
-```{r T1, echo=FALSE}
+```{r species-table, echo=FALSE}
 
 species_tab <- bind_rows(lapply(names(points_by_year), function(yr) {
   points_by_year[[yr]] %>% st_drop_geometry() %>% count(species) %>% mutate(Year = yr)
@@ -128,7 +124,7 @@ kableExtra::kable(species_tab, caption = "August bee records inside Kent County 
 
 ```
 
-Reported records ~doubled between August 2023 and August 2025. *Bombus impatiens* accounts for
+Reported records roughly doubled between August 2023 and August 2025. *Bombus impatiens* accounts for
 `r round(100 * sum(species_tab[["Bombus impatiens"]]) / sum(species_tab$Total))`% of all
 records. This does not reflect the abundance of bees, but rather the total amount of reporting in the county during these time periods.
 
@@ -174,11 +170,11 @@ ggsave(here("outputs", "figures", "eda_point_map.png"), p_points,
        width = 11, height = 4.6, dpi = 200, bg = "white")
 ```
 
-Each figures shows a concentration towards the lower half of the county, which represents the Grand Rapids Metro area, the most built and populated area of the county. This does not reflect more bees in this area, but more people, so therefore more reports to iNaturalist.
+Each panel shows a concentration towards the lower half of the county, which represents the Grand Rapids Metro area, the most built and populated area of the county. This likely reflects where more people live and report, not necessarily where there are more bees.
 
-## 2. Refining the study area
+# 2. Refining the study area
 
-### Building the grid
+## Building the grid
 
 Here, we build a 6km hexagonal grid and use the same 95 cells across all years and analyses. Cells that have no records remain within the grid to avoid losing 1-1 comparability between time periods and tests. Additionally, we kept these cells for our future LISA analysis. Since LISA compares each cell with neighboring cells, removing cells across analyses would change our results across study windows. 
 
@@ -207,18 +203,10 @@ nrow(hex_all)                 # 95
 sapply(counts_by_year, sum)   # 95, 116, 208
 ```
 
-We narrowed the 95-hexagon county grid in four steps (Table 2). First, 36 cells had at least 30% cover of NLCD 2025 developed classes 21–24 (open space and low, medium, and high intensity). The largest queen-connected group of these formed a 33-cell developed core, and adding one ring of neighboring cells gave a 58-cell focal area, Urban 58, which keeps 98–99% of records while removing mostly agricultural cells. To test whether results depend on cells at the edge of the study area, we defined Interior 30: cells whose sixqueen neighbors all fall within Urban 58, keeping the largest connected group of these (ties broken by the
+We narrowed the 95-hexagon county grid in four steps (Table 2). First, 36 cells had at least 30% cover of NLCD 2025 developed classes 21–24 (open space and low, medium, and high intensity). The largest queen-connected group of these formed a 33-cell developed core, and adding one ring of neighboring cells gave a 58-cell focal area, Urban 58, which keeps 98–99% of records while removing mostly agricultural cells. To test whether results depend on cells at the edge of the study area, we defined Interior 30: cells whose six queen neighbors all fall within Urban 58, keeping the largest connected group of these (ties broken by the
 smallest cell ID). Interior 30 was selected by geometry alone, without reference to counts or p-values, and it is the fixed area for the 2016–2026 comparison. Both subsets form a single connected component with no isolated cells.
 
-**Urban 58** was selected separately with NLCD 2025 land cover: cells
-with at least 30% developed land (classes 21–24), the largest connected
-group of those (33 cells), plus one ring of neighbors (58 cells). Because
-the choice was partly informed by where records are, Urban 58 results are
-exploratory.
-
-**Interior 30** is made from geometry only: Urban 58 cells whose six
-neighbors are all in Urban 58, keeping the largest connected group (ties
-go to the group with the smallest cell ID).
+Because Urban 58 was partly informed by where records are, results for it are exploratory.
 
 ```{r study-areas}
 focus_ids <- read.csv(file.path(data_dir, "kent_urban_focus_58hex_ids.csv"))$cell_id
@@ -269,9 +257,9 @@ kableExtra::kable(study_area, booktabs = TRUE,
 ```
 
 
-## 3. Analysis
+# 3. Analysis
 
-### Global spatial autocorrelation (Global Moran's I)
+## Global spatial autocorrelation (Global Moran's I)
 
 We tested each map for global spatial autocorrelation with Moran’s I (Moran, 1950), using queen-contiguity, row-standardized weights, 999 permutations, and a one-sided test for positive auto-correlation. Moran's I gives us insight into whether nearby areas have similar attributes. We are interested in understanding whether a cell with many bee observations tends to be near other cells with many reports. 
 
@@ -310,9 +298,9 @@ moran_results %>%
     caption = "Global Moran's I for each map with a LISA (999 permutations, one-sided)")
 ```
 
-Global Moran's I tells us that there is strong and significant spatial autocorrelation between cells. The number of reports a given cell has significantly determines the amount of reports neighboring cells carry.
+Global Moran's I was positive and significant for every map (p <= 0.007): cells with many reports tend to sit near other cells with many reports. Clustering was strong in August 2025 (I = 0.59 county-wide), moderate in 2023 and the pooled maps (I = 0.25–0.36), and weak in 2024 (I = 0.04–0.06).
 
-### Local Indicator of Spatial Autocorrelation
+## Local Indicator of Spatial Autocorrelation
 
 Since we detected spatial autocorrelation, we wanted to determine where the autocorrelation is the strongest within Kent County. We thought it might be near Grand Rapids based on our EDA, but we confirmed through using LISA. Each year in the 2023-2025 window is tested twice: for the whole county (95 cells) and for Urban 58. Additionally, we employed Benjamini-Hochberg correction method to ensure our p-values were not showing significance by chance. 
 
@@ -385,9 +373,9 @@ for (yr in names(lisa_urban)) {
          width = 9, height = 7.5, dpi = 240, bg = "white")
 }
 ```
-Across August 2023–2025, only August 2025 had cells (5) that were High–High county-wide, all in the Grand Rapids metropolitan core. In 2023 and 2024, counts were still clustered at the county scale (global Moran's I, p <= 0.007), but no individual cell carried strong enough evidence to pass BH adjustment. The 2025 clusters coincide with the largest number of records (208, compared with 95 in 2023 and 116 in 2024) and the strongest global clustering (I = 0.59). This raises the question of why High–High cells appear only in 2025: more records give the test more power to detect local clusters, so the difference may reflect increased reporting in Grand Rapids rather than a change in where bees are. We investigated into the data further.
+Across August 2023–2025, only August 2025 had cells (5) that were High–High county-wide, all in the Grand Rapids metropolitan core. In 2023 and 2024, counts were still clustered at the county scale (global Moran's I, p <= 0.007), but no individual cell carried strong enough evidence to pass BH adjustment. The 2025 clusters coincide with the largest number of records (208, compared with 95 in 2023 and 116 in 2024) and the strongest global clustering (I = 0.59). This raises the question of why High–High cells appear only in 2025: more records give the test more power to detect local clusters, so the difference may reflect increased reporting in Grand Rapids rather than a change in where bees are. We investigated this further below.
 
-#### Pooled LISA in Urban 58, August 2023–2025
+### Pooled LISA in Urban 58, August 2023–2025
 
 To try and gain a better picture of the spatial-temporal relationship, we combined all of the Augusts together and ran LISA analysis on the pooled observations. 
 
@@ -405,7 +393,7 @@ pooled_urban %>%
   write.csv(file.path(out_annual, "Kent_Urban58_LISA_Pooled_2023_2025.csv"), row.names = FALSE)
 ```
 
-```{r, echo=FALSE}
+```{r pooled-table, echo=FALSE}
 pooled_urban %>%
   st_drop_geometry() %>%
   count(LISA_unadjusted, name = "Cells") %>%
@@ -437,7 +425,7 @@ Pooling the three Augusts (412 records in Urban 58) produced 6 High–High and 4
 
 To understand what drives these patterns, we tested whether a few observers account for a large share of reports in particular cells. If one active observer lives or regularly walks in a cell, that cell could show many reports simply because of where that person spends time, not because bees are more common there.
 
-We downloaded the same August 2016–2026 records again from the iNaturalist API, this time keeping each observer's username. The filters match python/download_kent_bees.py: research-grade records with photos, queried within Kent County's bounding box and then clipped to the county boundary. 
+We downloaded the same August 2016–2026 records again from the iNaturalist API, this time keeping each observer's username. The filters match `python/download_kent_bees.py`: research-grade records with photos, queried within Kent County's bounding box and then clipped to the county boundary. 
 
 ```{r observer-download}
 obs_dir   <- here("data", "pilot_inputs_aug2016_2026")
@@ -446,9 +434,6 @@ dir.create(obs_dir, recursive = TRUE, showWarnings = FALSE)
 
 obs_years <- 2016:2026
 taxa <- c("47219" = "Apis mellifera", "118970" = "Bombus impatiens", "51110" = "Xylocopa virginica")
-
-# How many of cell 38's top observers to remove in the last test
-top_n_drop <- 1
 
 # One page of results from the iNaturalist API
 get_page <- function(query) {
@@ -494,7 +479,7 @@ if (file.exists(obs_cache)) {
 }
 ```
 
-Here we clean the observers download, keep records inside Interior 30 with their cell IDs, and anonymizes usernames.
+Here we clean the observers download, keep records inside Interior 30 with their cell IDs, and anonymize usernames.
 
 ```{r observer-assign}
 interior_hex <- hex_all[interior_idx, ]
@@ -528,18 +513,15 @@ observer_order <- names(sort(table(obs$user_login), decreasing = TRUE))
 obs <- obs %>% mutate(observer = sprintf("Observer %02d", match(user_login, observer_order)))
 ```
 
-### Who reports in each cell
+## Who reports in each cell
 
 ```{r observer-by-cell}
 by_cell <- obs %>%
   group_by(cell_id) %>%
-  summarise(reports        = n(),
-            observers      = n_distinct(user_login),
-            observer_days  = n_distinct(user_login, date),
-            top_observer   = names(which.max(table(observer))),
-            top_share      = round(max(table(observer)) / n(), 2),
-            top3_share     = round(sum(head(sort(table(observer), decreasing = TRUE), 3)) / n(), 2),
-            obscured_share = round(mean(obscured), 2)) %>%
+  summarise(reports    = n(),
+            observers  = n_distinct(user_login),
+            top_share  = round(max(table(observer)) / n(), 2),
+            top3_share = round(sum(head(sort(table(observer), decreasing = TRUE), 3)) / n(), 2)) %>%
   right_join(data.frame(cell_id = interior_hex$cell_id), by = "cell_id") %>%
   arrange(cell_id)
 write.csv(by_cell, file.path(out_obs, "observer_by_cell.csv"), row.names = FALSE)
@@ -547,80 +529,88 @@ write.csv(by_cell, file.path(out_obs, "observer_by_cell.csv"), row.names = FALSE
 c38 <- obs %>% filter(cell_id == 38)
 c38_tab <- c38 %>%
   group_by(observer) %>%
-  summarise(reports = n(),
-            share   = round(n() / nrow(c38), 3),
-            years_active = paste(sort(unique(format(date, "%Y"))), collapse = ","),
-            days    = n_distinct(date)) %>%
+  summarise(reports      = n(),
+            share        = round(n() / nrow(c38), 3),
+            years_active = paste(sort(unique(format(date, "%Y"))), collapse = ",")) %>%
   arrange(desc(reports))
 write.csv(c38_tab, file.path(out_obs, "cell38_observers.csv"), row.names = FALSE)
 ```
 
-```{r, echo=FALSE}
+```{r c38-table, echo=FALSE}
 kableExtra::kable(head(c38_tab, 10),
-  col.names = c("Observer", "Reports", "Share", "Years active", "Days"),
+  col.names = c("Observer", "Reports", "Share", "Years active"),
   caption = sprintf("Top observers in cell 38 (%d reports from %d observers)", nrow(c38), nrow(c38_tab)))
 ```
 
-One observer accounts for 53% of the reports in cell 38, the Interior 30 cell with the most reports.
+One observer made `r c38_tab$reports[1]` of the `r nrow(c38)` reports in cell 38
+(`r round(100 * c38_tab$share[1])`%), the Interior 30 cell with the most reports.
 
-```{r, echo=FALSE}
+```{r observer-cells-table, echo=FALSE}
 by_cell %>%
-  filter(cell_id %in% c(38, 40, 46) | top_share >= 0.5 & reports >= 5) %>%
-  select(cell_id, reports, observers, observer_days, top_share, top3_share) %>%
-  kableExtra::kable(col.names = c("Cell", "Reports", "Observers", "Observer-days", "Top share", "Top-3 share"),
-                    caption = "Cells 38, 40 and 46, plus any cell where one observer made at least half of 5+ reports")
+  filter(cell_id == 38 | (top_share >= 0.5 & reports >= 5)) %>%
+  select(cell_id, reports, observers, top_share, top3_share) %>%
+  kableExtra::kable(col.names = c("Cell", "Reports", "Observers", "Top share", "Top-3 share"),
+                    caption = "Cell 38 and other Interior 30 cells where one observer made at least half of 5 or more reports")
 ```
 
-We then checked the other Interior 30 cells and found several where a single observer made at least half of the reports (among cells with five or more reports).
+We then checked the other Interior 30 cells and found
+`r sum(by_cell$top_share >= 0.5 & by_cell$reports >= 5, na.rm = TRUE)` cells where a
+single observer made at least half of the reports (among cells with five or more reports).
 
-### Does cell 38 stay High–High?
+# 5. Discussion and Conclusions
 
-We rerun the pooled August 2016–2026 Interior 30 LISA with calc_lisa(), using four versions of the count:
+Our results describe the behavior of iNaturalist users in Kent County more than the true spatial distribution of bee species. In cell 38, a Grand Rapids suburb with the most reports in Interior 30, one observer contributed 54% of all observations, which affects the local clustering detected there. This matches Dimson and Gillespie (2023), who found that most of their iNaturalist records came from a small number of highly active users. It is also a caution for researchers using iNaturalist data: citizen-science records can carry spatial and temporal biases that need to be understood before analysis (Di Cecco et al., 2021). Although we were unable to address our conservation concerns for bees, we were able to identify a flaw in data collected not using traditional scientific methods. 
 
-- **reports**: every record
-- **observer_days**: one per person per day per cell
-- **observers**: number of different people in the cell
-- **drop_top_cell38**: every record except those of cell 38's top
-  observer(s), removed everywhere
+## Limitations
 
-If cell 38 stays High–High in all four, the cluster is not driven by one observer or one busy outing. If it disappears in some versions, the cluster depends at least partly on a few observers' reporting.
+Initially, we wanted to do a statewide analysis, but iNaturalist records were too sparse, so we decided to focus only on Kent County.
+The main limitation is that records reflect where people report, not where bees are. 
 
-```{r observer-lisa}
-# Count per Interior 30 cell (zeros kept)
-count_by <- function(d) as.numeric(table(factor(d$cell_id, levels = interior_hex$cell_id)))
+## Future Research
 
-drop_users <- c38$user_login[c38$observer %in% head(c38_tab$observer, top_n_drop)]
+If we had more time, we would conduct the analysis correcting observer effort, such as counting observer days.
+Apply the analysis at a larger scale, multiple counties, or ideally, all of Michigan. 
+Test whether High-High and Low-Low cells differ across land cover compositions.
 
-obs_counts <- list(
-  reports         = count_by(obs),
-  observer_days   = count_by(distinct(obs, user_login, date, cell_id)),
-  observers       = count_by(distinct(obs, user_login, cell_id)),
-  drop_top_cell38 = count_by(filter(obs, !user_login %in% drop_users)))
 
-lisa_tests <- bind_rows(lapply(names(obs_counts), function(nm) {
-  calc_lisa(interior_hex, obs_counts[[nm]], NA, nm) %>%
-    st_drop_geometry() %>%
-    select(test = analysis, cell_id, value = bee_count, p = p_perm, p_BH, LISA_BH = LISA)
-}))
-write.csv(lisa_tests, file.path(out_obs, "lisa_sensitivity.csv"), row.names = FALSE)
-```
+# 6. AI Disclaimer
 
-```{r, echo=FALSE}
-lisa_tests %>%
-  filter(cell_id %in% c(38, 40, 46)) %>%
-  kableExtra::kable(digits = 3,
-                    col.names = c("Count used", "Cell", "Value", "p", "BH p", "LISA (BH)"),
-                    caption = "Cells 38, 40 and 46 under each version of the count")
-```
+We used AI tools (ChatGPT, OpenAI; Claude, Anthropic) to support the coding in this project. They helped merge our separate analysis scripts into a single R Markdown workflow, debug R code, and recommend R functions and coding approaches. We reviewed, tested and edited all AI-assisted code before use. All interpretations of the results and all statistical analysis decisions, including the study areas, the grid, the spatial tests and the multiple-testing correction, were our own, and the team is responsible for the final work.
 
-```{r, echo=FALSE}
-lisa_tests %>%
-  group_by(test) %>%
-  summarise(significant = sum(LISA_BH != "Not significant")) %>%
-  kableExtra::kable(col.names = c("Count used", "BH-significant cells"),
-                    caption = "BH-significant Interior 30 cells under each version of the count")
-```
-One observer accounts for about half of cell 38's reports, but 31 different observers reported bees there as well. Cell 38 had the lowest unadjusted p-values in every version of the count (p about 0.01), including after the top observer's records were removed, so its high count relative to its neighbors is not explained by one person alone. However, in this rerun cell 38 did not pass BH adjustment under any version, unlike the report's original analysis (adjusted p = 0.04), so its significance is borderline and sensitive to small changes in the data. The two Low–Low cells (40 and 46) remained significant when counting reports or observer-days, but not when counting distinct observers or removing the top observer.
+# References
+
+Anselin, L. (1995). Local indicators of spatial association-LISA. *Geographical Analysis, 27*(2), 93-115. <https://doi.org/10.1111/j.1538-4632.1995.tb00338.x>
+
+Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *Journal of the Royal Statistical Society: Series B, 57*(1), 289-300. <https://doi.org/10.1111/j.2517-6161.1995.tb02031.x>
+
+Brown, E. D., & Williams, B. K. (2019). The potential for citizen science to produce reliable and useful information in ecology. *Conservation Biology, 33*(3), 561-569. <https://doi.org/10.1111/cobi.13223>
+
+Cane, J. H. (2001). Habitat fragmentation and native bees: A premature verdict? *Conservation Ecology, 5*(1), Article 3. <http://www.jstor.org/stable/26271798>
+
+Di Cecco, G. J., Barve, V., Belitz, M. W., Stucky, B. J., Guralnick, R. P., & Hurlbert, A. H. (2021). Observing the observers: How participants contribute data to iNaturalist and implications for biodiversity science. *BioScience, 71*(11), 1179-1188. <https://doi.org/10.1093/biosci/biab093>
+
+Dimson, M., & Gillespie, T. W. (2023). Who, where, when: Observer behavior influences spatial and temporal patterns of iNaturalist participation. *Applied Geography, 153*, Article 102916. <https://doi.org/10.1016/j.apgeog.2023.102916>
+
+Gao, P., Kupfer, J. A., Guo, D., & Lei, T. L. (2013). Identifying functionally connected habitat compartments with a novel regionalization technique. *Landscape Ecology, 28*(10), 1949-1959. <https://doi.org/10.1007/s10980-013-9938-1>
+
+Griffin, S. R., & Haddad, N. M. (2021). Connectivity and edge effects increase bee colonization in an experimentally fragmented landscape. *Ecography, 44*(6), 919-927. <https://doi.org/10.1111/ecog.05299>
+
+Kindlmann, P., & Burel, F. (2008). Connectivity measures: A review. *Landscape Ecology, 23*(8), 879-890. <https://doi.org/10.1007/s10980-008-9245-4>
+
+Markovits, C. M., Dorian, N. N., & Crone, E. E. (2025). Roads are partial barriers to foraging solitary bees in an urban landscape. *Oecologia, 207*(1), Article 7. <https://doi.org/10.1007/s00442-024-05652-6>
+
+Moran, P. A. P. (1950). Notes on continuous stochastic phenomena. *Biometrika, 37*(1/2), 17-23. <https://doi.org/10.2307/2332142>
+
+Phillips, S. J., Anderson, R. P., & Schapire, R. E. (2006). Maximum entropy modeling of species geographic distributions. *Ecological Modelling, 190*(3-4), 231-259. <https://doi.org/10.1016/j.ecolmodel.2005.03.026>
+
+Spanowicz, A. G., & Jaeger, J. A. G. (2019). Measuring landscape connectivity: On the importance of within-patch connectivity. *Landscape Ecology, 34*(10), 2261-2278. <https://doi.org/10.1007/s10980-019-00881-0>
+
+Wade, A. A., McKelvey, K. S., & Schwartz, M. K. (2015). *Resistance-surface-based wildlife conservation connectivity modeling: Summary of efforts in the United States and guide for practitioners* (General Technical Report RMRS-GTR-333). U.S. Department of Agriculture, Forest Service, Rocky Mountain Research Station. <https://www.fs.usda.gov/rm/pubs/rmrs_gtr333.pdf>
+
+Wan, H., Yoon, J., Srikrishnan, V., Daniel, B., & Judi, D. (2022). Landscape metrics regularly outperform other traditionally-used ancillary datasets in dasymetric mapping of population. *Computers, Environment and Urban Systems, 99*, Article 101899. <https://doi.org/10.1016/j.compenvurbsys.2022.101899>
+
+Weber, M., Diekotter, T., Dietzsch, A. C., Erler, S., Greil, H., Jutte, T., Krahner, A., & Pistorius, J. (2023). Urban wild bees benefit from flower-rich anthropogenic land use depending on bee trait and scale. *Landscape Ecology, 38*, 2981-2999. <https://doi.org/10.1007/s10980-023-01755-2>
+
 
 ```{r checking R version}
 R.version.string
