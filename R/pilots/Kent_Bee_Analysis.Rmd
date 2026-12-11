@@ -24,6 +24,8 @@ xfun::pkg_attach(c("sf", "dplyr", "tidyr", "ggplot2", "spdep", "jsonlite", "kabl
 
 ### Data descriptions
 
+GitHub Repository: <https://github.com/owenwiddis/eas-543-beeconnectivity>
+
 All inputs are kept out of GitHub. A zipped copy of `data/pilot_inputs/` and `data/pilot_inputs_aug2016_2026/` is on the team Google Drive: <https://drive.google.com/file/d/1wdEJ49d7pKM5xk0I4L9-hUy3slwpSxWJ/view?usp=drive_link>
 
 **iNaturalist reports of three bee species.** iNaturalist is a community-based
